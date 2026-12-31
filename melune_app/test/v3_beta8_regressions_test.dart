@@ -26,6 +26,7 @@ import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/tv_shell.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
+import 'package:melune_v3/ui/widgets/startup_modals.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -153,6 +154,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
     MeluneConnectService.disableAutoStartInTests = true;
+    MeluneStartupGuards.disableInTests = true;
     SharedPreferences.setMockInitialValues({
       'v3.connect.hostAutoStart': false,
     });
@@ -533,8 +535,13 @@ void main() {
 
     expect(find.byKey(const ValueKey('connect_remote_scrubber')), findsOneWidget);
     expect(find.byKey(const ValueKey('connect_remote_volume')), findsOneWidget);
-    expect(find.text('本机码与 NAS'), findsOneWidget);
     expect(find.text('72%'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('本机码与 NAS'),
+      180,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('本机码与 NAS'), findsOneWidget);
     expect(tester.takeException(), isNull);
     connect.remoteIp = '';
     connect.remoteToken = '';

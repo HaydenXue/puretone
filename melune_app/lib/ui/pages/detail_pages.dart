@@ -204,8 +204,9 @@ Future<void> _showBatchAddToPlaylistSheet(
 
   await showCompactSheet<void>(
     context: context,
+    detents: const [0.68, 0.88],
     builder: (sheetCtx) => AppleGlassSheetSurface(
-      compact: true,
+      maxHeightFactor: 0.88,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           20,
@@ -213,14 +214,9 @@ Future<void> _showBatchAddToPlaylistSheet(
           20,
           MediaQuery.paddingOf(sheetCtx).bottom + 24,
         ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.68,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
               const AppleSheetGrabber(),
               const SizedBox(height: 12),
               Row(
@@ -464,7 +460,6 @@ Future<void> _showBatchAddToPlaylistSheet(
           ),
         ),
       ),
-    ),
   );
 }
 

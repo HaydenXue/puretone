@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <optional>
@@ -137,6 +138,30 @@ int64_t GetInt64Arg(const flutter::EncodableMap* map,
   return parsed.has_value() ? *parsed : fallback;
 }
 
+bool TryGetInt64Arg(const flutter::EncodableMap* map,
+                    const char* key,
+                    int64_t* out_value) {
+  if (map == nullptr || out_value == nullptr) {
+    return false;
+  }
+  const auto it = map->find(flutter::EncodableValue(key));
+  if (it == map->end()) {
+    return false;
+  }
+  const std::optional<int64_t> parsed = it->second.TryGetLongValue();
+  if (parsed.has_value()) {
+    *out_value = *parsed;
+    return true;
+  }
+  if (const auto* dbl = std::get_if<double>(&it->second)) {
+    if (std::isfinite(*dbl) && *dbl >= -1000000.0 && *dbl <= 1000000.0) {
+      *out_value = static_cast<int64_t>(std::llround(*dbl));
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 DesktopWindowBridge::DesktopWindowBridge(Win32Window* window,
@@ -259,6 +284,7 @@ void DesktopWindowBridge::HandleMethodCall(
         flutter::EncodableValue(window_->IsFullscreen());
     response[flutter::EncodableValue("miniMode")] =
         flutter::EncodableValue(window_->IsMiniMode());
+    AppendMiniPositionFields(&response);
     response[flutter::EncodableValue("closeToTray")] =
         flutter::EncodableValue(window_->GetCloseToTray());
     response[flutter::EncodableValue("lyricsVisible")] =
@@ -273,10 +299,30 @@ void DesktopWindowBridge::HandleMethodCall(
 
   if (method == "setMiniMode") {
     const bool enabled = GetBoolArg(args, "enabled", false);
-    const bool mini_mode = window_->SetMiniMode(enabled);
+    int64_t raw_x = 0;
+    int64_t raw_y = 0;
+    bool has_xy =
+        TryGetInt64Arg(args, "x", &raw_x) && TryGetInt64Arg(args, "y", &raw_y);
+    if (!has_xy) {
+      has_xy = TryGetInt64Arg(args, "miniX", &raw_x) &&
+               TryGetInt64Arg(args, "miniY", &raw_y);
+    }
+    const bool allow_pos = GetBoolArg(args, "hasPos", true) &&
+                           GetBoolArg(args, "hasX", true) &&
+                           GetBoolArg(args, "hasMiniPos", true);
+    const bool has_pos = has_xy && allow_pos;
+    constexpr int64_t kMinCoord = -1000000;
+    constexpr int64_t kMaxCoord = 1000000;
+    const int target_x =
+        static_cast<int>((std::clamp)(raw_x, kMinCoord, kMaxCoord));
+    const int target_y =
+        static_cast<int>((std::clamp)(raw_y, kMinCoord, kMaxCoord));
+    const bool mini_mode =
+        window_->SetMiniMode(enabled, has_pos, target_x, target_y);
     flutter::EncodableMap response;
     response[flutter::EncodableValue("miniMode")] =
         flutter::EncodableValue(mini_mode);
+    AppendMiniPositionFields(&response);
     result->Success(flutter::EncodableValue(response));
     return;
   }
@@ -351,6 +397,25 @@ void DesktopWindowBridge::HandleMethodCall(
   result->NotImplemented();
 }
 
+void DesktopWindowBridge::AppendMiniPositionFields(
+    flutter::EncodableMap* map) const {
+  if (map == nullptr) {
+    return;
+  }
+  const bool has_mini_pos =
+      window_ != nullptr && window_->HasSavedMiniPosition();
+  const int32_t mini_x = window_ != nullptr
+                             ? static_cast<int32_t>(window_->GetSavedMiniX())
+                             : 0;
+  const int32_t mini_y = window_ != nullptr
+                             ? static_cast<int32_t>(window_->GetSavedMiniY())
+                             : 0;
+  (*map)[flutter::EncodableValue("hasMiniPos")] =
+      flutter::EncodableValue(has_mini_pos);
+  (*map)[flutter::EncodableValue("miniX")] = flutter::EncodableValue(mini_x);
+  (*map)[flutter::EncodableValue("miniY")] = flutter::EncodableValue(mini_y);
+}
+
 void DesktopWindowBridge::NotifyWindowStateChanged(bool maximized,
                                                    bool fullscreen,
                                                    bool mini_mode) {
@@ -364,6 +429,7 @@ void DesktopWindowBridge::NotifyWindowStateChanged(bool maximized,
       flutter::EncodableValue(fullscreen);
   payload[flutter::EncodableValue("miniMode")] =
       flutter::EncodableValue(mini_mode);
+  AppendMiniPositionFields(&payload);
   channel_->InvokeMethod(
       "windowStateChanged",
       std::make_unique<flutter::EncodableValue>(std::move(payload)));
@@ -394,7 +460,7 @@ flutter::EncodableMap DesktopWindowBridge::PickFolder() {
       dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
                          FOS_PATHMUSTEXIST);
     }
-    // 选择音乐文件夹
+    // Select music folder
     dialog->SetTitle(L"\u9009\u62E9\u97F3\u4E50\u6587\u4EF6\u5939");
 
     hr = dialog->Show(window_ != nullptr ? window_->GetHandle() : nullptr);

@@ -24,6 +24,7 @@ class DartLanHostServer {
   static const int discoveryUdpPort = 43827;
   static const _prefsDeviceIdKey = 'v3.dartConnect.deviceId';
   static const _prefsDeviceNameKey = 'v3.dartConnect.deviceName';
+  static const _prefsDeviceNameCustomKey = 'v3.dartConnect.deviceNameCustom';
   static const _prefsPinKey = 'v3.dartConnect.pin';
   static const _prefsPreferredIpKey = 'v3.dartConnect.preferredIp';
 
@@ -58,22 +59,35 @@ class DartLanHostServer {
     return 'desktop';
   }
 
+  String _defaultDeviceName() {
+    final host = Platform.localHostname.trim();
+    final suffix = Platform.isWindows
+        ? '弥音 Windows'
+        : (Platform.isMacOS
+            ? '弥音 Mac'
+            : (Platform.isLinux
+                ? '弥音 Linux'
+                : (Platform.isIOS ? '弥音 iPhone' : '弥音桌面端')));
+    return host.isNotEmpty ? '$host · $suffix' : suffix;
+  }
+
   Future<void> _ensureIdentity() async {
     if (_deviceId.isNotEmpty && _pin.length == 6) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       _deviceId = (prefs.getString(_prefsDeviceIdKey) ?? '').trim();
       _deviceName = (prefs.getString(_prefsDeviceNameKey) ?? '').trim();
+      final isCustomName = prefs.getBool(_prefsDeviceNameCustomKey) ?? false;
       _pin = (prefs.getString(_prefsPinKey) ?? '').trim();
       _preferredHostIp = (prefs.getString(_prefsPreferredIpKey) ?? '').trim();
       if (_deviceId.isEmpty) {
         _deviceId = '$_platformTag-${_randomHex(8)}';
         await prefs.setString(_prefsDeviceIdKey, _deviceId);
       }
-      if (_deviceName.isEmpty) {
-        final host = Platform.localHostname.trim();
-        final suffix = Platform.isIOS ? '弥音 iPhone' : '弥音桌面端';
-        _deviceName = host.isNotEmpty ? '$host · $suffix' : suffix;
+      if (_deviceName.isEmpty ||
+          (!isCustomName &&
+              (_deviceName.contains('客厅电视') || _deviceName.contains('弥音电视')))) {
+        _deviceName = _defaultDeviceName();
         await prefs.setString(_prefsDeviceNameKey, _deviceName);
       }
       if (_pin.length != 6) {
@@ -82,7 +96,7 @@ class DartLanHostServer {
       }
     } catch (_) {
       if (_deviceId.isEmpty) _deviceId = '$_platformTag-${_randomHex(8)}';
-      if (_deviceName.isEmpty) _deviceName = '弥音桌面端';
+      if (_deviceName.isEmpty) _deviceName = _defaultDeviceName();
       if (_pin.length != 6) _pin = _generatePin();
     }
   }
@@ -149,18 +163,26 @@ class DartLanHostServer {
 
   Future<Map<String, dynamic>> setDeviceName(String name) async {
     await _ensureIdentity();
-    if (name.trim().isNotEmpty) {
-      _deviceName = name.trim();
+    final clean = name.trim();
+    if (clean.isNotEmpty) {
+      _deviceName = clean.length > 28 ? clean.substring(0, 28) : clean;
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_prefsDeviceNameKey, _deviceName);
+        await prefs.setBool(_prefsDeviceNameCustomKey, true);
       } catch (_) {}
+      if (isRunning) {
+        unawaited(_broadcastBeaconOnce());
+      }
     }
     return await getInfo();
   }
 
   Future<Map<String, dynamic>> disconnectClient(String targetId) async {
-    _tokens.removeWhere((_, v) => v['deviceId'] == targetId.trim());
+    final clean = targetId.trim();
+    if (clean.isNotEmpty) {
+      _tokens.removeWhere((_, v) => (v['deviceId'] ?? '').toString() == clean);
+    }
     return await getInfo();
   }
 

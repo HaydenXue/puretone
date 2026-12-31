@@ -390,9 +390,20 @@ LRESULT Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
 
-    case WM_EXITSIZEMOVE:
+    case WM_EXITSIZEMOVE: {
+      if (is_mini_mode_ && IsIconic(hwnd) == FALSE) {
+        RECT rc{};
+        if (GetWindowRect(hwnd, &rc) != FALSE) {
+          saved_mini_x_ = static_cast<int>(rc.left);
+          saved_mini_y_ = static_cast<int>(rc.top);
+          has_saved_mini_pos_ = true;
+          EmitWindowState(true);
+          return 0;
+        }
+      }
       EmitWindowState(false);
       return 0;
+    }
 
     case WM_ACTIVATE:
       if (child_content_ != nullptr) {
@@ -612,7 +623,10 @@ bool Win32Window::IsFullscreen() const {
   return is_fullscreen_;
 }
 
-bool Win32Window::SetMiniMode(bool enabled) {
+bool Win32Window::SetMiniMode(bool enabled,
+                              bool has_pos,
+                              int target_x,
+                              int target_y) {
   if (window_handle_ == nullptr || is_mini_mode_ == enabled) {
     return is_mini_mode_;
   }
@@ -631,27 +645,91 @@ bool Win32Window::SetMiniMode(bool enabled) {
 
     is_mini_mode_ = true;
 
-    HMONITOR monitor =
+    HMONITOR active_monitor =
         MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST);
-    const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-    const double scale = static_cast<double>(dpi) / 96.0;
-    const int mini_w = Scale(360, scale);
-    const int mini_h = Scale(104, scale);
-    const int margin = Scale(24, scale);
+    const UINT active_dpi = FlutterDesktopGetDpiForMonitor(active_monitor);
+    const double active_scale = static_cast<double>(active_dpi) / 96.0;
+    int mini_w = Scale(360, active_scale);
+    int mini_h = Scale(104, active_scale);
+    const int margin = Scale(24, active_scale);
 
-    int target_x = margin;
-    int target_y = margin;
-    MONITORINFO mi{};
-    mi.cbSize = sizeof(MONITORINFO);
-    if (GetMonitorInfoW(monitor, &mi) != FALSE) {
-      target_x = static_cast<int>(mi.rcWork.right) - mini_w - margin;
-      target_y = static_cast<int>(mi.rcWork.bottom) - mini_h - margin;
+    int x = margin;
+    int y = margin;
+    if (has_pos) {
+      x = target_x;
+      y = target_y;
+    } else if (has_saved_mini_pos_) {
+      x = saved_mini_x_;
+      y = saved_mini_y_;
+    } else {
+      MONITORINFO mi{};
+      mi.cbSize = sizeof(MONITORINFO);
+      if (GetMonitorInfoW(active_monitor, &mi) != FALSE) {
+        x = static_cast<int>(mi.rcWork.right) - mini_w - margin;
+        y = static_cast<int>(mi.rcWork.bottom) - mini_h - margin;
+      }
     }
 
-    SetWindowPos(window_handle_, HWND_TOPMOST, target_x, target_y, mini_w,
-                 mini_h, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+    // Clamp candidate coordinates before building RECT to avoid signed overflow.
+    constexpr int kCoordLimit = 1000000;
+    x = (std::clamp)(x, -kCoordLimit, kCoordLimit);
+    y = (std::clamp)(y, -kCoordLimit, kCoordLimit);
+
+    const RECT candidate_rect = {
+        static_cast<LONG>(x),
+        static_cast<LONG>(y),
+        static_cast<LONG>(x + mini_w),
+        static_cast<LONG>(y + mini_h),
+    };
+    HMONITOR target_monitor =
+        MonitorFromRect(&candidate_rect, MONITOR_DEFAULTTONEAREST);
+    if (target_monitor == nullptr) {
+      target_monitor = active_monitor;
+    }
+
+    UINT target_dpi = active_dpi;
+    MONITORINFO target_mi{};
+    target_mi.cbSize = sizeof(MONITORINFO);
+    if (target_monitor != nullptr &&
+        GetMonitorInfoW(target_monitor, &target_mi) != FALSE) {
+      if (target_monitor != active_monitor) {
+        target_dpi = FlutterDesktopGetDpiForMonitor(target_monitor);
+        const double target_scale = static_cast<double>(target_dpi) / 96.0;
+        mini_w = Scale(360, target_scale);
+        mini_h = Scale(104, target_scale);
+      }
+      const int work_left = static_cast<int>(target_mi.rcWork.left);
+      const int work_top = static_cast<int>(target_mi.rcWork.top);
+      const int work_right = static_cast<int>(target_mi.rcWork.right);
+      const int work_bottom = static_cast<int>(target_mi.rcWork.bottom);
+      const int max_x = (std::max)(work_left, work_right - mini_w);
+      const int max_y = (std::max)(work_top, work_bottom - mini_h);
+      x = (std::clamp)(x, work_left, max_x);
+      y = (std::clamp)(y, work_top, max_y);
+    }
+
+    saved_mini_x_ = x;
+    saved_mini_y_ = y;
+    has_saved_mini_pos_ = true;
+
+    SetWindowPos(window_handle_, HWND_TOPMOST, x, y, mini_w, mini_h,
+                 SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+    if (target_dpi != active_dpi) {
+      // Re-apply exact size and origin after crossing mixed-DPI monitors.
+      SetWindowPos(window_handle_, HWND_TOPMOST, x, y, mini_w, mini_h,
+                   SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
     EmitWindowState(true);
   } else {
+    if (IsIconic(window_handle_) == FALSE) {
+      RECT mini_rect{};
+      if (GetWindowRect(window_handle_, &mini_rect) != FALSE) {
+        saved_mini_x_ = static_cast<int>(mini_rect.left);
+        saved_mini_y_ = static_cast<int>(mini_rect.top);
+        has_saved_mini_pos_ = true;
+      }
+    }
+
     is_mini_mode_ = false;
     SetWindowPos(window_handle_, HWND_NOTOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -677,6 +755,18 @@ bool Win32Window::SetMiniMode(bool enabled) {
 
 bool Win32Window::IsMiniMode() const {
   return is_mini_mode_;
+}
+
+bool Win32Window::HasSavedMiniPosition() const {
+  return has_saved_mini_pos_;
+}
+
+int Win32Window::GetSavedMiniX() const {
+  return saved_mini_x_;
+}
+
+int Win32Window::GetSavedMiniY() const {
+  return saved_mini_y_;
 }
 
 void Win32Window::SetCloseToTray(bool enabled) {
@@ -831,21 +921,21 @@ void Win32Window::ShowTrayMenu() {
     return;
   }
 
-  // 显示主窗口
+  // Show main window
   AppendMenuW(menu, MF_STRING, kTrayCmdShowWindow,
               L"\u663E\u793A\u4E3B\u7A97\u53E3");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-  // 暂停 / 播放 (toggles dynamically with tray_is_playing_)
+  // Pause / Play (toggles dynamically with tray_is_playing_)
   const wchar_t* play_label =
       tray_is_playing_ ? L"\u6682\u505C" : L"\u64AD\u653E";
   AppendMenuW(menu, MF_STRING, kTrayCmdTogglePlay, play_label);
 
-  // 上一首 / 下一首
+  // Previous / Next track
   AppendMenuW(menu, MF_STRING, kTrayCmdPrev, L"\u4E0A\u4E00\u9996");
   AppendMenuW(menu, MF_STRING, kTrayCmdNext, L"\u4E0B\u4E00\u9996");
 
-  // 桌面悬浮歌词
+  // Desktop floating lyrics
   const UINT lyrics_flags =
       static_cast<UINT>(MF_STRING) |
       static_cast<UINT>(tray_lyrics_visible_ ? MF_CHECKED : MF_UNCHECKED);
@@ -854,7 +944,7 @@ void Win32Window::ShowTrayMenu() {
 
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
-  // 退出弥音
+  // Quit MELUNE
   AppendMenuW(menu, MF_STRING, kTrayCmdQuit, L"\u9000\u51FA\u5F25\u97F3");
 
   POINT cursor_pt{};

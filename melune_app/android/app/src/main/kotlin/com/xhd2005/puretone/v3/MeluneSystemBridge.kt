@@ -101,6 +101,7 @@ class MeluneSystemBridge(
     private val channel = MethodChannel(messenger, CHANNEL_NAME)
     private val sensorChannel = EventChannel(messenger, SENSOR_CHANNEL_NAME)
     private val downloadsChannel = EventChannel(messenger, DOWNLOADS_CHANNEL_NAME)
+    private val tvKeyEventChannel = EventChannel(messenger, TV_KEYS_CHANNEL_NAME)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newCachedThreadPool()
     private val downloadExecutor = Executors.newFixedThreadPool(4)
@@ -125,6 +126,8 @@ class MeluneSystemBridge(
     private var sensorSink: EventChannel.EventSink? = null
     @Volatile
     private var downloadsSink: EventChannel.EventSink? = null
+    @Volatile
+    private var tvKeySink: EventChannel.EventSink? = null
 
     private var lpGx = 0f
     private var lpGy = 0f
@@ -178,6 +181,27 @@ class MeluneSystemBridge(
                 downloadsSink = null
             }
         })
+        tvKeyEventChannel.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                tvKeySink = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                tvKeySink = null
+            }
+        })
+    }
+
+    fun emitTvKeyFallback(key: String, isRepeat: Boolean = false): Boolean {
+        if (tvKeySink == null) return false
+        val payload = mapOf("key" to key, "repeat" to isRepeat)
+        mainHandler.post {
+            try {
+                tvKeySink?.success(payload)
+            } catch (_: Exception) {
+            }
+        }
+        return true
     }
 
     private fun emitDownloadEvent(payload: Map<String, Any?>) {
@@ -232,6 +256,8 @@ class MeluneSystemBridge(
         sensorChannel.setStreamHandler(null)
         downloadsChannel.setStreamHandler(null)
         downloadsSink = null
+        tvKeyEventChannel.setStreamHandler(null)
+        tvKeySink = null
         channel.setMethodCallHandler(null)
         pendingPermResult = null
         pendingNotifResult = null
@@ -1682,15 +1708,40 @@ class MeluneSystemBridge(
             }
 
             "lanHostSetDeviceName" -> {
-                val name = call.argument<String>("deviceName").orEmpty()
+                val name = (call.argument<String>("deviceName") ?: call.argument<String>("name")).orEmpty()
                 val srv = getOrCreateLanHostServer()
-                result.success(srv.setDeviceName(name).toString())
+                srv.setCustomDeviceName(name)
+                result.success(srv.getInfoJson().toString())
+            }
+
+            "setLanHostDeviceName" -> {
+                val name = (call.argument<String>("name") ?: call.argument<String>("deviceName")).orEmpty()
+                val srv = getOrCreateLanHostServer()
+                val appliedName = srv.setCustomDeviceName(name)
+                val infoMap = jsonObjectToPlatformMap(srv.getInfoJson()).toMutableMap()
+                infoMap["ok"] = true
+                infoMap["deviceName"] = appliedName
+                result.success(infoMap)
             }
 
             "lanHostDisconnectClient" -> {
                 val cid = call.argument<String>("deviceId").orEmpty()
                 val srv = getOrCreateLanHostServer()
-                result.success(srv.disconnectClient(cid).toString())
+                srv.disconnectClient(cid)
+                result.success(srv.getInfoJson().toString())
+            }
+
+            "disconnectLanClient" -> {
+                val cid = call.argument<String>("deviceId").orEmpty()
+                val srv = getOrCreateLanHostServer()
+                val disconnected = srv.disconnectClient(cid)
+                val infoMap = jsonObjectToPlatformMap(srv.getInfoJson())
+                val response = HashMap<String, Any?>(infoMap.size + 3)
+                response.putAll(infoMap)
+                response["ok"] = disconnected
+                response["disconnected"] = disconnected
+                response["info"] = infoMap
+                result.success(response)
             }
 
             "lanHostUpdateSnapshot" -> {
@@ -1752,6 +1803,31 @@ class MeluneSystemBridge(
         }
         lanHostServer = created
         return created
+    }
+
+    private fun jsonObjectToPlatformMap(obj: JSONObject): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            out[k] = jsonValueToPlatform(obj.opt(k))
+        }
+        return out
+    }
+
+    private fun jsonArrayToPlatformList(arr: JSONArray): List<Any?> {
+        val out = ArrayList<Any?>(arr.length())
+        for (i in 0 until arr.length()) {
+            out.add(jsonValueToPlatform(arr.opt(i)))
+        }
+        return out
+    }
+
+    private fun jsonValueToPlatform(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> jsonObjectToPlatformMap(value)
+        is JSONArray -> jsonArrayToPlatformList(value)
+        else -> value
     }
 
     // =========================================================================
@@ -3352,6 +3428,7 @@ class MeluneSystemBridge(
         const val CHANNEL_NAME = "com.xhd2005.puretone.v3/system"
         const val SENSOR_CHANNEL_NAME = "com.xhd2005.puretone.v3/sensors"
         const val DOWNLOADS_CHANNEL_NAME = "com.xhd2005.puretone.v3/downloads"
+        const val TV_KEYS_CHANNEL_NAME = "com.xhd2005.puretone.v3/tv_keys"
 
         private const val WECHAT_PKG = "com.tencent.mm"
         private const val DOWNLOAD_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 MELUNE/3.0"

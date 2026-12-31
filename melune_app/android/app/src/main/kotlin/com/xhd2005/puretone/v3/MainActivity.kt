@@ -4,13 +4,16 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.xhd2005.puretone.v3.overlay.DesktopLyricsOverlayManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
@@ -40,6 +43,35 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun findFlutterView(root: View?): View? {
+        if (root == null) return null
+        if (root is FlutterView || root.javaClass.name == "io.flutter.embedding.android.FlutterView") {
+            return root
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findFlutterView(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun focusFlutterView() {
+        val content = findViewById<ViewGroup>(android.R.id.content)
+        content?.apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        val fv = findFlutterView(content ?: window?.decorView)
+        if (fv != null) {
+            fv.isFocusable = true
+            fv.isFocusableInTouchMode = true
+            fv.requestFocus()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyEditionWindowChrome()
         super.onCreate(savedInstanceState)
@@ -49,15 +81,55 @@ class MainActivity : FlutterActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && isImmersiveFixedEdition) {
             applyEditionWindowChrome()
-            // Fixes Issue #140 (XGIMI H3 / Android 8.0 TV remote completely unresponsive):
-            // Ensure Android ViewRootImpl returns hardware D-pad focus to the Flutter surface!
-            window.decorView.post {
-                val content = findViewById<View>(android.R.id.content)
-                content?.isFocusable = true
-                content?.isFocusableInTouchMode = true
-                content?.requestFocus()
-            }
+            // Fixes Issues #140 & #151: keep android.R.id.content non-focusable so focus
+            // stays directly on FlutterView rather than being stolen by the container.
+            window.decorView.post { focusFlutterView() }
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (BuildConfig.MELUNE_EDITION != "tv") {
+            return super.dispatchKeyEvent(event)
+        }
+        val mappedKey = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_BUTTON_SELECT -> "Enter"
+            KeyEvent.KEYCODE_MENU -> "ContextMenu"
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> "MediaPlayPause"
+            KeyEvent.KEYCODE_MEDIA_NEXT -> "MediaTrackNext"
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaTrackPrevious"
+            else -> null
+        }
+        if (mappedKey != null) {
+            val content = findViewById<ViewGroup>(android.R.id.content)
+            if (content != null && (content.isFocusable || content.isFocusableInTouchMode)) {
+                content.isFocusable = false
+                content.isFocusableInTouchMode = false
+                content.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            }
+            val fv = findFlutterView(window.decorView)
+            if (fv != null && !fv.hasFocus()) {
+                fv.isFocusable = true
+                fv.isFocusableInTouchMode = true
+                fv.requestFocus()
+            }
+            val handled = super.dispatchKeyEvent(event)
+            if (!handled && event.action == KeyEvent.ACTION_DOWN) {
+                systemBridge?.emitTvKeyFallback(mappedKey, event.repeatCount > 0)
+                return true
+            }
+            return handled
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -87,9 +159,7 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, true)
         if (isImmersiveFixedEdition) {
-            window.decorView.post {
-                findViewById<View>(android.R.id.content)?.requestFocus()
-            }
+            window.decorView.post { focusFlutterView() }
         }
     }
 

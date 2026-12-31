@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Singleton MethodChannel bridge to MELUNE's native Win32 desktop runner
 /// (`com.xhd2005.puretone.v3/window`).
@@ -27,15 +29,44 @@ class DesktopWindowBridge {
   /// `'togglePlay' | 'prev' | 'next' | 'toggleLyrics' | 'showWindow' | 'quit'`.
   void Function(String action)? onTrayAction;
 
+  static const _prefMiniMode = 'v3.pc.miniMode';
+  static const _prefMiniX = 'v3.pc.miniX';
+  static const _prefMiniY = 'v3.pc.miniY';
+
+  int? _savedMiniX;
+  int? _savedMiniY;
+
   bool _handlerBound = false;
 
   bool get isWindowsDesktop => !kIsWeb && Platform.isWindows;
 
-  /// Binds reverse MethodChannel callbacks and syncs initial native window state.
-  Future<void> initialize() async {
+  /// Binds reverse MethodChannel callbacks, syncs native window state, and restores
+  /// remembered mini-mode state & dragged position on cold start (Fixes #156).
+  Future<void> initialize({bool restorePersistedMini = true}) async {
     if (!isWindowsDesktop) return;
     _ensureHandlerBound();
     await getWindowState();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _savedMiniX = prefs.getInt(_prefMiniX);
+      _savedMiniY = prefs.getInt(_prefMiniY);
+      final wantMini = prefs.getBool(_prefMiniMode) == true;
+      if (restorePersistedMini && wantMini && !isMiniMode.value) {
+        await setMiniMode(true);
+      }
+    } catch (_) {}
+  }
+
+  void _persistMiniPrefs({bool? miniMode, int? x, int? y}) {
+    if (x != null) _savedMiniX = x;
+    if (y != null) _savedMiniY = y;
+    unawaited(
+      SharedPreferences.getInstance().then((prefs) async {
+        if (miniMode != null) await prefs.setBool(_prefMiniMode, miniMode);
+        if (x != null) await prefs.setInt(_prefMiniX, x);
+        if (y != null) await prefs.setInt(_prefMiniY, y);
+      }).catchError((_) {}),
+    );
   }
 
   void _ensureHandlerBound() {
@@ -64,6 +95,17 @@ class DesktopWindowBridge {
           }
           if (args['miniMode'] is bool) {
             isMiniMode.value = args['miniMode'] as bool;
+          }
+          if (args['hasMiniPos'] == true &&
+              args['miniX'] is num &&
+              args['miniY'] is num) {
+            _persistMiniPrefs(
+              miniMode: args['miniMode'] is bool ? args['miniMode'] as bool : null,
+              x: (args['miniX'] as num).round(),
+              y: (args['miniY'] as num).round(),
+            );
+          } else if (args['miniMode'] is bool) {
+            _persistMiniPrefs(miniMode: args['miniMode'] as bool);
           }
         }
         return true;
@@ -169,13 +211,31 @@ class DesktopWindowBridge {
     };
   }
 
-  Future<bool> setMiniMode(bool enabled) async {
+  Future<bool> setMiniMode(bool enabled, {int? x, int? y}) async {
+    final targetX = x ?? _savedMiniX;
+    final targetY = y ?? _savedMiniY;
+    final hasPos = enabled && targetX != null && targetY != null;
     final res = await _safeInvoke<Map<Object?, Object?>>(
       'setMiniMode',
-      {'enabled': enabled},
+      {
+        'enabled': enabled,
+        if (hasPos) 'hasPos': true,
+        if (hasPos) 'x': targetX,
+        if (hasPos) 'y': targetY,
+      },
     );
     if (res != null && res['miniMode'] is bool) {
       isMiniMode.value = res['miniMode'] as bool;
+      final rx = res['hasMiniPos'] == true && res['miniX'] is num
+          ? (res['miniX'] as num).round()
+          : null;
+      final ry = res['hasMiniPos'] == true && res['miniY'] is num
+          ? (res['miniY'] as num).round()
+          : null;
+      _persistMiniPrefs(miniMode: isMiniMode.value, x: rx, y: ry);
+    } else {
+      isMiniMode.value = enabled;
+      _persistMiniPrefs(miniMode: enabled, x: x, y: y);
     }
     return isMiniMode.value;
   }

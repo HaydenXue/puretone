@@ -1457,6 +1457,13 @@ class EchoPlaybackService : MediaLibraryService() {
     private var desktopLyricTimeline: List<NativeLyricLine> = emptyList()
     private var desktopLyricOffsetMs: Long = 0L
     private var desktopLyricShowTranslation: Boolean = true
+    private var lastSyncedLyricsTrackSeq: Int = -1
+    private var lastSyncedLyricsTimeline: List<NativeLyricLine> = emptyList()
+    private var lastSyncedLyricsOffsetMs: Long = 0L
+    private var lastSyncedLyricsShowTranslation: Boolean = true
+    private var lastSyncedLyricsAtElapsedMs: Long = 0L
+    @Volatile
+    private var pendingLoadTrackSeq: Int = -1
     private var isCurrentFavorite: Boolean = false
     private var currentPlayMode: String = "sequence"
     private var targetVolume: Float = 1.0f
@@ -4971,6 +4978,81 @@ class EchoPlaybackService : MediaLibraryService() {
         mainHandler.post(step)
     }
 
+    private data class PreservedLyricsSnapshot(
+        val timeline: List<NativeLyricLine>,
+        val offsetMs: Long,
+        val showTranslation: Boolean,
+    )
+
+    private fun resolvePreservedLyricsForTrack(
+        targetTrackSeq: Int,
+        isRecovery: Boolean,
+    ): PreservedLyricsSnapshot? {
+        if (isRecovery && desktopLyricTimeline.isNotEmpty()) {
+            return PreservedLyricsSnapshot(
+                timeline = desktopLyricTimeline,
+                offsetMs = desktopLyricOffsetMs,
+                showTranslation = desktopLyricShowTranslation,
+            )
+        }
+        val cached = lastSyncedLyricsTimeline
+        if (cached.isEmpty()) return null
+        if (targetTrackSeq > 0 && lastSyncedLyricsTrackSeq == targetTrackSeq) {
+            return PreservedLyricsSnapshot(
+                timeline = cached,
+                offsetMs = lastSyncedLyricsOffsetMs,
+                showTranslation = lastSyncedLyricsShowTranslation,
+            )
+        }
+        // Handle unstamped (trackSeq == -1) lyrics that arrived immediately before loadTrack executed
+        // on mainHandler (e.g. concurrent lyrics fetch finishing right before stream load).
+        val ageMs = SystemClock.elapsedRealtime() - lastSyncedLyricsAtElapsedMs
+        if (lastSyncedLyricsTrackSeq <= 0 && ageMs in 0L..1200L) {
+            return PreservedLyricsSnapshot(
+                timeline = cached,
+                offsetMs = lastSyncedLyricsOffsetMs,
+                showTranslation = lastSyncedLyricsShowTranslation,
+            )
+        }
+        return null
+    }
+
+    private fun publishActiveLyricsTimelineToConsumers(
+        meta: TrackMetadataPayload,
+        posMs: Long,
+        forceNotify: Boolean = true,
+    ) {
+        val timeline = desktopLyricTimeline
+        if (timeline.isEmpty()) return
+        syncDesktopLyricFromTimeline(posMs, forceNotify = forceNotify)
+        if (isCurrentlyActive()) {
+            ensureTimeTickerRunning(immediate = true)
+        }
+        val effectiveDur = if (isPlayerReady() && exoPlayer.duration > 0L) exoPlayer.duration else meta.durationMs
+        val activeSongId = queuedTracks.firstOrNull()?.songId?.takeIf { it.isNotBlank() } ?: currentTrackSeq.toString()
+        applyMetadataToActiveItem(meta, currentArtworkBytes)
+        colorOsLyricsPublisher?.updateLyrics(
+            title = meta.title,
+            artist = meta.artist,
+            album = meta.album,
+            lines = timeline,
+            durationMs = effectiveDur,
+            songId = currentTrackSeq.toString(),
+        )
+        // Guard against Media3 async replaceMediaItem -> platform MediaSession metadata overwrite race
+        // on ColorOS 17 / OriginOS / HyperOS lockscreen expanded cards (Issue #45 / #139).
+        mainHandler.postDelayed({ colorOsLyricsPublisher?.republishIfNeeded() }, 120L)
+        externalLyricsBridge?.onLyricsTimelineUpdated(
+            songId = activeSongId,
+            title = meta.title,
+            artist = meta.artist,
+            album = meta.album,
+            durationMs = effectiveDur,
+            lines = timeline,
+            offsetMs = desktopLyricOffsetMs,
+        )
+    }
+
     fun loadTrack(
         url: String,
         headers: Map<String, String>,
@@ -4989,140 +5071,191 @@ class EchoPlaybackService : MediaLibraryService() {
         albumId: String = "",
         mixSongId: Long = 0L,
     ) {
+        if (trackSeq > 0) pendingLoadTrackSeq = trackSeq
         mainHandler.post {
-            if (castModeActive) return@post
-            if (!isPlayerReady()) return@post
-            val cleanVariantId = variantId.trim()
-            resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
-            cancelFade()
-            cancelRetry()
-            cancelRecoveryFallback()
-            cancelEofAutonomousFallback()
-            cleanupFadingOutDeck()
-            persistActiveIntegratedLoudnessIfReady()
+            loadTrackOnMainThread(
+                url = url,
+                headers = headers,
+                metadata = metadata,
+                autoPlay = autoPlay,
+                trackSeq = trackSeq,
+                cacheKey = cacheKey,
+                queueIndex = queueIndex,
+                startPositionMs = startPositionMs,
+                isRecovery = isRecovery,
+                variantId = variantId,
+                audioTrackIndex = audioTrackIndex,
+                resolvedAtMs = resolvedAtMs,
+                songId = songId,
+                hash = hash,
+                albumId = albumId,
+                mixSongId = mixSongId,
+            )
+        }
+    }
 
-            retriedCurrentError = false
-            isolatedUpcomingForSeq = -1
-            recoveredPrematureEofForSeq = -1
-            checkedShortTrialForSeq = -1
-            upcomingRefreshRequestedForSeq = -1
-            proactiveLookaheadForSeq = -1
-            proactiveLookaheadJob?.cancel()
-            clearSeekFallbackState(deleteFile = true)
-            pendingStandbyEntry = null
-            standbyPreparedMediaId = ""
-            isCurrentLoadRecovery = isRecovery
-            val safeStartMs = startPositionMs.coerceAtLeast(0L)
-            lastPlayingPositionMs = safeStartMs
-            lastKnownStreamDurationMs = 0L
-            originalCatalogDurationMs = metadata.durationMs.coerceAtLeast(0L)
-            if (queueIndex >= 0) nativeQueueCursor = queueIndex
-            isExplicitLoading = true
+    private fun loadTrackOnMainThread(
+        url: String,
+        headers: Map<String, String>,
+        metadata: TrackMetadataPayload,
+        autoPlay: Boolean,
+        trackSeq: Int,
+        cacheKey: String? = null,
+        queueIndex: Int = -1,
+        startPositionMs: Long = 0L,
+        isRecovery: Boolean = false,
+        variantId: String = "",
+        audioTrackIndex: Int = -1,
+        resolvedAtMs: Long = System.currentTimeMillis(),
+        songId: String = "",
+        hash: String = "",
+        albumId: String = "",
+        mixSongId: Long = 0L,
+    ) {
+        if (pendingLoadTrackSeq == trackSeq) pendingLoadTrackSeq = -1
+        if (castModeActive) return
+        if (!isPlayerReady()) return
+        val cleanVariantId = variantId.trim()
+        val preservedLyrics = resolvePreservedLyricsForTrack(trackSeq, isRecovery)
+        resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
+        cancelFade()
+        cancelRetry()
+        cancelRecoveryFallback()
+        cancelEofAutonomousFallback()
+        cleanupFadingOutDeck()
+        persistActiveIntegratedLoudnessIfReady()
+
+        retriedCurrentError = false
+        isolatedUpcomingForSeq = -1
+        recoveredPrematureEofForSeq = -1
+        checkedShortTrialForSeq = -1
+        upcomingRefreshRequestedForSeq = -1
+        proactiveLookaheadForSeq = -1
+        proactiveLookaheadJob?.cancel()
+        clearSeekFallbackState(deleteFile = true)
+        pendingStandbyEntry = null
+        standbyPreparedMediaId = ""
+        isCurrentLoadRecovery = isRecovery
+        val safeStartMs = startPositionMs.coerceAtLeast(0L)
+        lastPlayingPositionMs = safeStartMs
+        lastKnownStreamDurationMs = 0L
+        originalCatalogDurationMs = metadata.durationMs.coerceAtLeast(0L)
+        if (queueIndex >= 0) nativeQueueCursor = queueIndex
+        isExplicitLoading = true
+        try {
+            if (!isRecovery) {
+                val prevActive = queuedTracks.firstOrNull()
+                if (prevActive != null && (prevActive.queueIndex != queueIndex || prevActive.url != url)) {
+                    pushPreviousTrackHistory(previousTracksHistory, prevActive)
+                }
+            }
+            currentTrackSeq = trackSeq
+            lastTrackChangedAt = System.currentTimeMillis()
+            currentMetadata = metadata
+            currentLiveLyric = ""
+            desktopLyricCurrent = ""
+            desktopLyricNext = ""
+            desktopLyricTranslation = ""
+            desktopLyricTimeline = emptyList()
+            lastLiveLyricUpdatedAt = 0L
+            colorOsLyricsPublisher?.onTrackChanged(
+                title = metadata.title,
+                artist = metadata.artist,
+                album = metadata.album,
+                songId = trackSeq.toString(),
+                durationMs = metadata.durationMs,
+                coverUrl = metadata.coverUrl,
+                isFavorite = isCurrentFavorite,
+            )
+            externalLyricsBridge?.onTrackChanged()
+            if (preservedLyrics != null) {
+                desktopLyricTimeline = preservedLyrics.timeline
+                desktopLyricOffsetMs = preservedLyrics.offsetMs
+                desktopLyricShowTranslation = preservedLyrics.showTranslation
+                if (trackSeq > 0) lastSyncedLyricsTrackSeq = trackSeq
+            }
+            val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
+
+            val mediaId = makeUniqueMediaId(trackSeq, queueIndex, metadata)
+            val entry = QueuedTrackEntry(
+                mediaId = mediaId,
+                queueIndex = queueIndex,
+                url = url,
+                headers = headers,
+                metadata = metadata,
+                cacheKey = cacheKey,
+                variantId = cleanVariantId,
+                audioTrackIndex = audioTrackIndex,
+                resolvedAtMs = resolvedAtMs,
+                songId = songId,
+                hash = hash,
+                albumId = albumId,
+                mixSongId = mixSongId,
+            )
+            queuedTracks.clear()
+            queuedTracks.add(entry)
+            rebuildItemHeaderRegistry()
+
+            standbyDeck.currentEntry = null
+            standbyDeck.profile = null
             try {
-                if (!isRecovery) {
-                    val prevActive = queuedTracks.firstOrNull()
-                    if (prevActive != null && (prevActive.queueIndex != queueIndex || prevActive.url != url)) {
-                        pushPreviousTrackHistory(previousTracksHistory, prevActive)
-                    }
-                }
-                currentTrackSeq = trackSeq
-                lastTrackChangedAt = System.currentTimeMillis()
-                currentMetadata = metadata
-                currentLiveLyric = ""
-                desktopLyricCurrent = ""
-                desktopLyricNext = ""
-                desktopLyricTranslation = ""
-                desktopLyricTimeline = emptyList()
-                lastLiveLyricUpdatedAt = 0L
-                colorOsLyricsPublisher?.onTrackChanged(
-                    title = metadata.title,
-                    artist = metadata.artist,
-                    album = metadata.album,
-                    songId = trackSeq.toString(),
-                    durationMs = metadata.durationMs,
-                    coverUrl = metadata.coverUrl,
-                    isFavorite = isCurrentFavorite,
-                )
-                externalLyricsBridge?.onTrackChanged()
-                val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
+                standbyDeck.player.stop()
+                standbyDeck.player.clearMediaItems()
+            } catch (_: Exception) {
+            }
 
-                val mediaId = makeUniqueMediaId(trackSeq, queueIndex, metadata)
-                val entry = QueuedTrackEntry(
-                    mediaId = mediaId,
-                    queueIndex = queueIndex,
-                    url = url,
-                    headers = headers,
-                    metadata = metadata,
-                    cacheKey = cacheKey,
-                    variantId = cleanVariantId,
-                    audioTrackIndex = audioTrackIndex,
-                    resolvedAtMs = resolvedAtMs,
-                    songId = songId,
-                    hash = hash,
-                    albumId = albumId,
-                    mixSongId = mixSongId,
-                )
-                queuedTracks.clear()
-                queuedTracks.add(entry)
-                rebuildItemHeaderRegistry()
+            activeDeck.currentEntry = entry
+            activeDeck.profile = null
+            val trackKey = TrackLoudnessStore.buildTrackKey(
+                cacheKey, mediaId, url, metadata.title, metadata.artist,
+            )
+            activeDeck.trackKey = trackKey
+            val cachedProfile = loudnessStore.get(trackKey)
+            activeDeck.profile = cachedProfile
+            applyTrackVariantStateFromEntry(entry, trackSeq, exoPlayer)
+            applyDspSettingsToDeck(activeDeck)
+            activeDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
 
-                standbyDeck.currentEntry = null
-                standbyDeck.profile = null
-                try {
-                    standbyDeck.player.stop()
-                    standbyDeck.player.clearMediaItems()
-                } catch (_: Exception) {
-                }
-
-                activeDeck.currentEntry = entry
-                activeDeck.profile = null
-                val trackKey = TrackLoudnessStore.buildTrackKey(
-                    cacheKey, mediaId, url, metadata.title, metadata.artist,
-                )
-                activeDeck.trackKey = trackKey
-                val cachedProfile = loudnessStore.get(trackKey)
-                activeDeck.profile = cachedProfile
-                applyTrackVariantStateFromEntry(entry, trackSeq, exoPlayer)
-                applyDspSettingsToDeck(activeDeck)
-                activeDeck.dsp.seedKnownTrackLoudness(cachedProfile?.measuredLufs)
-
-                val item = buildMediaItem(mediaId, url, metadata, cachedBytes, cacheKey)
-                setActiveDeckRawVolume(if (autoPlay) 0f else targetVolume)
-                exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
-                exoPlayer.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                if (safeStartMs > 0L) {
-                    exoPlayer.setMediaItem(item, safeStartMs)
+            val item = buildMediaItem(mediaId, url, metadata, cachedBytes, cacheKey)
+            setActiveDeckRawVolume(if (autoPlay) 0f else targetVolume)
+            exoPlayer.playbackParameters = PlaybackParameters(currentBaseSpeed)
+            exoPlayer.repeatMode = if (currentPlayMode == "repeat-one") Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            if (safeStartMs > 0L) {
+                exoPlayer.setMediaItem(item, safeStartMs)
+            } else {
+                exoPlayer.setMediaItem(item)
+            }
+            if (autoPlay) {
+                requestServiceAudioFocus()
+                acquireContinuousPlaybackLocks()
+            }
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = autoPlay
+            if (autoPlay) {
+                ensureTimeTickerRunning()
+                val fadeInDur = if (safeStartMs > 0L) {
+                    180L
+                } else if (playbackFadeInEnabled) {
+                    (if (playbackFadeInMs > 0L) playbackFadeInMs else 1600L).coerceIn(450L, 3000L)
                 } else {
-                    exoPlayer.setMediaItem(item)
+                    35L
                 }
-                if (autoPlay) {
-                    requestServiceAudioFocus()
-                    acquireContinuousPlaybackLocks()
-                }
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = autoPlay
-                if (autoPlay) {
-                    ensureTimeTickerRunning()
-                    val fadeInDur = if (safeStartMs > 0L) {
-                        180L
-                    } else if (playbackFadeInEnabled) {
-                        (if (playbackFadeInMs > 0L) playbackFadeInMs else 1600L).coerceIn(450L, 3000L)
-                    } else {
-                        35L
-                    }
-                    animateVolume(0f, targetVolume, fadeInDur)
-                }
-            } finally {
-                isExplicitLoading = false
+                animateVolume(0f, targetVolume, fadeInDur)
             }
+        } finally {
+            isExplicitLoading = false
+        }
 
+        if (preservedLyrics != null && desktopLyricTimeline.isNotEmpty()) {
+            publishActiveLyricsTimelineToConsumers(metadata, safeStartMs, forceNotify = true)
+        } else {
             forceRefreshNotification()
-            syncWidgetState()
-            emitLoudnessTelemetry(activeDeck.dsp)
+        }
+        syncWidgetState()
+        emitLoudnessTelemetry(activeDeck.dsp)
 
-            if (currentArtworkBytes == null && !metadata.coverUrl.isNullOrBlank()) {
-                fetchAndApplyArtwork(metadata.coverUrl, trackSeq, metadata)
-            }
+        if (currentArtworkBytes == null && !metadata.coverUrl.isNullOrBlank()) {
+            fetchAndApplyArtwork(metadata.coverUrl, trackSeq, metadata)
         }
     }
 
@@ -5148,13 +5281,19 @@ class EchoPlaybackService : MediaLibraryService() {
         albumId: String = "",
         mixSongId: Long = 0L,
     ) {
+        if (trackSeq > 0) pendingLoadTrackSeq = trackSeq
         mainHandler.post {
-            if (castModeActive) return@post
+            if (castModeActive) {
+                if (pendingLoadTrackSeq == trackSeq) pendingLoadTrackSeq = -1
+                return@post
+            }
             val cleanVariantId = variantId.trim()
             if (!isPlayerReady() || !autoPlay || transitionMode == "off" ||
                 !activeDeck.player.isPlaying || activeDeck.player.currentMediaItem == null
             ) {
-                loadTrack(
+                // Execute directly on main thread (avoid posting a second runnable behind
+                // already-queued setDesktopLyricsTimeline calls!).
+                loadTrackOnMainThread(
                     url = url,
                     headers = headers,
                     metadata = metadata,
@@ -5175,6 +5314,8 @@ class EchoPlaybackService : MediaLibraryService() {
                 return@post
             }
 
+            if (pendingLoadTrackSeq == trackSeq) pendingLoadTrackSeq = -1
+            val preservedLyrics = resolvePreservedLyricsForTrack(trackSeq, isRecovery = false)
             resetTrackVariantStateForNewTrack(clearDeckOverrides = false)
             cancelFade()
             cancelRetry()
@@ -5231,6 +5372,12 @@ class EchoPlaybackService : MediaLibraryService() {
                     isFavorite = isCurrentFavorite,
                 )
                 externalLyricsBridge?.onTrackChanged()
+                if (preservedLyrics != null) {
+                    desktopLyricTimeline = preservedLyrics.timeline
+                    desktopLyricOffsetMs = preservedLyrics.offsetMs
+                    desktopLyricShowTranslation = preservedLyrics.showTranslation
+                    if (trackSeq > 0) lastSyncedLyricsTrackSeq = trackSeq
+                }
                 val cachedBytes = seedArtworkFromMemoryCache(metadata.coverUrl)
 
                 val mediaId = makeUniqueMediaId(trackSeq, queueIndex, metadata)
@@ -5296,7 +5443,11 @@ class EchoPlaybackService : MediaLibraryService() {
                 isExplicitLoading = false
             }
 
-            forceRefreshNotification()
+            if (preservedLyrics != null && desktopLyricTimeline.isNotEmpty()) {
+                publishActiveLyricsTimelineToConsumers(metadata, 0L, forceNotify = true)
+            } else {
+                forceRefreshNotification()
+            }
             syncWidgetState()
             emitLoudnessTelemetry(incomingDeck.dsp)
             if (currentArtworkBytes == null && !metadata.coverUrl.isNullOrBlank()) {
@@ -6393,7 +6544,12 @@ class EchoPlaybackService : MediaLibraryService() {
 
     fun setLiveLyric(lyricLine: String) = mainHandler.post {
         val clean = lyricLine.trim()
-        if (clean == currentLiveLyric) return@post
+        val effPlaying = effectiveIsPlaying()
+        val btActive = bluetoothCarLyricsEnabled && isBluetoothAudioSinkConnected()
+        if (clean == currentLiveLyric) {
+            colorOsLyricsPublisher?.updateLiveLyric(clean, isPlaying = effPlaying)
+            return@post
+        }
         val now = System.currentTimeMillis()
         if (clean.isNotEmpty()) {
             // Allow live lyric metadata updates even when screen-off for Bluetooth AVRCP car/headset displays
@@ -6402,8 +6558,10 @@ class EchoPlaybackService : MediaLibraryService() {
             lastLiveLyricUpdatedAt = now
         }
         currentLiveLyric = clean
-        val meta = currentMetadata ?: return@post
-        applyMetadataToActiveItem(meta, currentArtworkBytes)
+        colorOsLyricsPublisher?.updateLiveLyric(clean, isPlaying = effPlaying)
+        if (clean.isEmpty() || btActive || lockScreenLyricsEnabled) {
+            currentMetadata?.let { applyMetadataToActiveItem(it, currentArtworkBytes) }
+        }
     }
 
     fun setDesktopLyricsLines(current: String, next: String, translation: String = "") = mainHandler.post {
@@ -6421,39 +6579,53 @@ class EchoPlaybackService : MediaLibraryService() {
         lines: List<NativeLyricLine>,
         offsetMs: Long = 0L,
         showTranslation: Boolean = true,
+        trackSeq: Int = -1,
     ) = mainHandler.post {
-        desktopLyricTimeline = lines.sortedBy { it.startMs }
+        val sortedLines = lines.sortedBy { it.startMs }
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val pendingSeq = pendingLoadTrackSeq
+
+        // Ignore stale lyrics from an earlier skipped track so they never clobber a newer track.
+        if (trackSeq > 0 && currentTrackSeq > 0 && trackSeq < currentTrackSeq && trackSeq != pendingSeq) {
+            return@post
+        }
+
+        val effectiveCacheSeq = when {
+            trackSeq > 0 -> trackSeq
+            pendingSeq > 0 && pendingSeq != currentTrackSeq -> pendingSeq
+            else -> -1
+        }
+        lastSyncedLyricsTrackSeq = effectiveCacheSeq
+        lastSyncedLyricsTimeline = sortedLines
+        lastSyncedLyricsOffsetMs = offsetMs
+        lastSyncedLyricsShowTranslation = showTranslation
+        lastSyncedLyricsAtElapsedMs = nowElapsed
+
+        // If lyrics explicitly arrived early for an upcoming track whose loadTrack hasn't run yet,
+        // keep them cached so loadTrack/crossfadeToTrack re-applies them immediately on prepare.
+        if (trackSeq > 0 && trackSeq != currentTrackSeq) {
+            return@post
+        }
+
+        desktopLyricTimeline = sortedLines
         desktopLyricOffsetMs = offsetMs
         desktopLyricShowTranslation = showTranslation
         val pos = if (isPlayerReady()) exoPlayer.currentPosition.coerceAtLeast(0L) else lastPlayingPositionMs
-        syncDesktopLyricFromTimeline(pos, forceNotify = true)
-        if (desktopLyricTimeline.isNotEmpty() && isCurrentlyActive()) {
-            ensureTimeTickerRunning(immediate = true)
+        val meta = currentMetadata
+        if (desktopLyricTimeline.isEmpty()) {
+            desktopLyricCurrent = ""
+            desktopLyricNext = ""
+            desktopLyricTranslation = ""
+            notifyDesktopLyricsListeners()
+            return@post
         }
-        currentMetadata?.let { meta ->
-            val effectiveDur = if (isPlayerReady() && exoPlayer.duration > 0L) exoPlayer.duration else meta.durationMs
-            val activeSongId = queuedTracks.firstOrNull()?.songId?.takeIf { it.isNotBlank() } ?: currentTrackSeq.toString()
-            applyMetadataToActiveItem(meta, currentArtworkBytes)
-            colorOsLyricsPublisher?.updateLyrics(
-                title = meta.title,
-                artist = meta.artist,
-                album = meta.album,
-                lines = desktopLyricTimeline,
-                durationMs = effectiveDur,
-                songId = currentTrackSeq.toString(),
-            )
-            // Guard against Media3 async replaceMediaItem -> platform MediaSession metadata overwrite race
-            // on ColorOS 17 / OriginOS / HyperOS lockscreen expanded cards (Issue #45).
-            mainHandler.postDelayed({ colorOsLyricsPublisher?.republishIfNeeded() }, 120L)
-            externalLyricsBridge?.onLyricsTimelineUpdated(
-                songId = activeSongId,
-                title = meta.title,
-                artist = meta.artist,
-                album = meta.album,
-                durationMs = effectiveDur,
-                lines = desktopLyricTimeline,
-                offsetMs = desktopLyricOffsetMs,
-            )
+        if (meta != null) {
+            publishActiveLyricsTimelineToConsumers(meta, pos, forceNotify = true)
+        } else {
+            syncDesktopLyricFromTimeline(pos, forceNotify = true)
+            if (isCurrentlyActive()) {
+                ensureTimeTickerRunning(immediate = true)
+            }
         }
     }
 

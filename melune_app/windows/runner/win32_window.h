@@ -76,8 +76,14 @@ class Win32Window {
   bool SetFullscreen(bool enabled);
   bool IsFullscreen() const;
 
-  bool SetMiniMode(bool enabled);
+  bool SetMiniMode(bool enabled,
+                   bool has_pos = false,
+                   int target_x = 0,
+                   int target_y = 0);
   bool IsMiniMode() const;
+  bool HasSavedMiniPosition() const;
+  int GetSavedMiniX() const;
+  int GetSavedMiniY() const;
 
   void SetCloseToTray(bool enabled);
   bool GetCloseToTray() const;
@@ -154,6 +160,10 @@ class Win32Window {
 
   bool has_saved_mini_placement_ = false;
   WINDOWPLACEMENT saved_mini_placement_{};
+
+  bool has_saved_mini_pos_ = false;
+  int saved_mini_x_ = 0;
+  int saved_mini_y_ = 0;
 
   bool last_notified_maximized_ = false;
   bool last_notified_fullscreen_ = false;

@@ -81,6 +81,7 @@ class MelunePlayerBridge(
         val lines: List<NativeLyricLine>,
         val offsetMs: Long,
         val showTranslation: Boolean,
+        val trackSeq: Int = -1,
     )
 
     private data class PendingBrowseCatalogs(
@@ -229,7 +230,12 @@ class MelunePlayerBridge(
         val pending = pendingLyricsTimeline ?: return
         pendingLyricsTimeline = null
         runCatching {
-            svc.setDesktopLyricsTimeline(pending.lines, pending.offsetMs, pending.showTranslation)
+            svc.setDesktopLyricsTimeline(
+                pending.lines,
+                pending.offsetMs,
+                pending.showTranslation,
+                pending.trackSeq,
+            )
         }
     }
 
@@ -1248,6 +1254,7 @@ class MelunePlayerBridge(
                 val rawLines = call.argument<List<Map<String, Any?>>>("lines") ?: emptyList()
                 val offsetMs = (call.argument<Number>("offsetMs"))?.toLong() ?: 0L
                 val showTrans = call.argument<Boolean>("showTranslation") ?: true
+                val trackSeq = (call.argument<Number>("trackSeq"))?.toInt() ?: -1
                 val parsed = ArrayList<NativeLyricLine>(rawLines.size)
                 for (item in rawLines) {
                     val text = item["text"]?.toString()?.trim().orEmpty()
@@ -1279,9 +1286,9 @@ class MelunePlayerBridge(
                 val svc = EchoPlaybackService.activeService
                 if (svc != null && pendingLoadCount.get() == 0) {
                     pendingLyricsTimeline = null
-                    svc.setDesktopLyricsTimeline(parsed, offsetMs, showTrans)
+                    svc.setDesktopLyricsTimeline(parsed, offsetMs, showTrans, trackSeq)
                 } else {
-                    pendingLyricsTimeline = PendingLyricsTimeline(parsed, offsetMs, showTrans)
+                    pendingLyricsTimeline = PendingLyricsTimeline(parsed, offsetMs, showTrans, trackSeq)
                 }
                 result.success(true)
             }

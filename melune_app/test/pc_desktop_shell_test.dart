@@ -16,11 +16,15 @@ import 'package:melune_v3/ui/now_playing/now_playing_stage.dart';
 import 'package:melune_v3/ui/pages/home_page.dart';
 import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
+import 'package:melune_v3/ui/sheets/account_settings_sheet.dart';
 import 'package:melune_v3/ui/sheets/output_device_hub_sheet.dart';
 import 'package:melune_v3/ui/sheets/song_action_sheet.dart';
 import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
+import 'package:melune_v3/ui/shell/tv_shell.dart';
+import 'package:melune_v3/ui/widgets/startup_modals.dart';
+import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -305,6 +309,7 @@ Future<void> _captureBoundaryPng(
 void main() {
   setUp(() {
     MeluneConnectService.disableAutoStartInTests = true;
+    MeluneStartupGuards.disableInTests = true;
     SharedPreferences.setMockInitialValues({
       'v3.connect.hostAutoStart': false,
     });
@@ -720,5 +725,156 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await _captureBoundaryPng(tester, keyMobileHome, 'r3_mobile_home_hub.png');
+
+    // 14. beta.9 PC Home with "最近常听" 2x3 quick grid & translucent Apple Music polish (1360x840)
+    tester.view.physicalSize = const Size(1360, 840);
+    final pcHomeB9 = PcWorkspaceState();
+    final keyPcHomeB9 = GlobalKey();
+    addTearDown(pcHomeB9.dispose);
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: MelunePcShell(initialState: pcHomeB9, autoStartServices: false),
+        boundaryKey: keyPcHomeB9,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _captureBoundaryPng(tester, keyPcHomeB9, 'b9_pc_home_recent.png');
+
+    // 15. beta.9 PC Playlist Header with ambient gradient & AppleQualityBadge (1360x840)
+    pcHomeB9.openPlaylist(appDark.userPlaylists.first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    await _captureBoundaryPng(tester, keyPcHomeB9, 'b9_pc_playlist_header.png');
+
+    // 16. beta.9 PC MiniPlayer Compact Floating Window (360x104)
+    tester.view.physicalSize = const Size(360, 104);
+    DesktopWindowBridge.instance.isMiniMode.value = true;
+    addTearDown(() => DesktopWindowBridge.instance.isMiniMode.value = false);
+    final keyMiniB9 = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: MelunePcShell(initialState: pcHomeB9, autoStartServices: false),
+        boundaryKey: keyMiniB9,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    await _captureBoundaryPng(tester, keyMiniB9, 'b9_pc_mini_player.png');
+    DesktopWindowBridge.instance.isMiniMode.value = false;
+
+    // 17. beta.9 Mobile 360px 1200-song Queue Header with fully visible Clear/Trash button (#139)
+    tester.view.physicalSize = const Size(360, 780);
+    final appBigQ = _buildSeededApp(theme: ThemeMode.dark);
+    appBigQ.queue = List.generate(
+      1200,
+      (i) => Song(
+        id: 'q_$i',
+        hash: 'qh_$i',
+        hashFlac: i.isEven ? 'qf_$i' : null,
+        title: '曲目 $i · 高解析无损',
+        artist: '王菲',
+        album: '唱游',
+        durationSec: 240,
+      ),
+    );
+    addTearDown(appBigQ.dispose);
+    final keyQueueB9 = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appBigQ,
+        child: NowPlayingStage(onDismiss: () {}, initialTab: 2),
+        boundaryKey: keyQueueB9,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _captureBoundaryPng(tester, keyQueueB9, 'b9_mobile_queue_1200.png');
+
+    // 18. beta.9 WeChat Camera-Only Warning + Single-Phone SMS Switch (#154)
+    tester.view.physicalSize = const Size(412, 860);
+    final keyWechatB9 = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: Surface(
+          color: const Color(0xFF000000),
+          child: Builder(
+            builder: (ctx) => Center(
+              child: GestureDetector(
+                onTap: () => showLoginSheet(ctx),
+                child: const Text('OPEN_LOGIN_B9'),
+              ),
+            ),
+          ),
+        ),
+        boundaryKey: keyWechatB9,
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('OPEN_LOGIN_B9'));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await _captureBoundaryPng(tester, keyWechatB9, 'b9_wechat_login.png');
+
+    // 19. beta.9 Compliance Disclaimer Modal (412x860)
+    final keyDiscB9 = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: MeluneComplianceDisclaimerDialog(
+          version: '3.0.0-beta.9',
+          onAccept: () {},
+          onDecline: () {},
+        ),
+        boundaryKey: keyDiscB9,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await _captureBoundaryPng(tester, keyDiscB9, 'b9_disclaimer_dialog.png');
+
+    // 20. beta.9 TV Cinema Stage with Dedicated Focusable Progress Bar Halo (1280x720)
+    tester.view.physicalSize = const Size(1280, 720);
+    final keyTvB9 = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: const MeluneTvShell(autoStartHost: false, initialTab: 0),
+        boundaryKey: keyTvB9,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    final progFocus = find.byKey(const ValueKey('tv_focusable_progress_bar'));
+    if (progFocus.evaluate().isNotEmpty) {
+      await tester.tap(progFocus);
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await _captureBoundaryPng(tester, keyTvB9, 'b9_tv_focus_progress.png');
+
+    // 21. beta.9 Mobile Home Customize Shortcuts Full-Height Sheet (Fixes #139 blank bottom!)
+    tester.view.physicalSize = const Size(412, 915);
+    final keyShortB9 = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: Surface(
+          color: const Color(0xFF000000),
+          child: HomePage(bottomInset: 110, onJumpToBrowse: () {}),
+        ),
+        boundaryKey: keyShortB9,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const ValueKey('home_shortcuts_edit_btn')));
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await _captureBoundaryPng(tester, keyShortB9, 'b9_home_shortcuts_sheet.png');
   });
 }

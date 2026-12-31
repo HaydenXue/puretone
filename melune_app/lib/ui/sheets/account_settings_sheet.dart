@@ -137,7 +137,7 @@ class _FullLoginSheetBodyState extends State<_FullLoginSheetBody> {
   KugouWxSession? _wxSession;
   Uint8List? _wxQrBytes;
   bool _wxLoading = false;
-  bool _wxShowQr = false;
+  bool _wxShowQr = true;
   String _wxStatus = '';
   int _wxPollSeq = 0;
 
@@ -182,7 +182,17 @@ class _FullLoginSheetBodyState extends State<_FullLoginSheetBody> {
     });
     if (next == _LoginMode.qr) {
       _initKugouQr();
+    } else if (next == _LoginMode.wechat) {
+      _loadWxQrAuto();
     }
+  }
+
+  void _loadWxQrAuto() {
+    unawaited(_ensureWxSession().then((sess) {
+      if (sess != null && mounted && _mode == _LoginMode.wechat) {
+        unawaited(_startWxPoll(sess.uuid));
+      }
+    }));
   }
 
   Future<KugouWxSession?> _ensureWxSession() async {
@@ -579,11 +589,12 @@ class _FullLoginSheetBodyState extends State<_FullLoginSheetBody> {
   }
 
   Widget _buildWeChatPane(BuildContext context) {
+    final dark = ApplePalette.isDark(context);
     return Column(
       children: [
         Container(
-          width: 58,
-          height: 58,
+          width: 54,
+          height: 54,
           decoration: const BoxDecoration(
             color: Color(0xFF07C160),
             shape: BoxShape.circle,
@@ -591,83 +602,82 @@ class _FullLoginSheetBodyState extends State<_FullLoginSheetBody> {
           alignment: Alignment.center,
           child: const Icon(
             CupertinoIcons.chat_bubble_2_fill,
-            size: 28,
+            size: 26,
             color: Colors.white,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Text(
-          '微信快捷登录（通过率最高）',
+          '微信扫码登录（需另一台设备拍码）',
           style: TextStyle(
-            fontSize: 16.5,
+            fontSize: 16,
             fontWeight: FontWeight.w800,
             color: ApplePalette.label(context),
           ),
         ),
-        const SizedBox(height: 5),
-        Text(
-          '自动保存登录码并唤起微信扫一扫，或转发给文件传输助手长按识别',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12.5,
-            height: 1.4,
-            color: ApplePalette.secondaryLabel(context),
-          ),
-        ),
-        const SizedBox(height: 18),
-        SizedBox(
+        const SizedBox(height: 8),
+        // Clear WeChat Open SDK camera-only notice (Fixes #154!)
+        Container(
+          key: const ValueKey('wechat_camera_only_notice'),
           width: double.infinity,
-          child: AppleGlassPillButton(
-            icon: CupertinoIcons.qrcode_viewfinder,
-            label: _wxLoading ? '准备凭证中…' : '一键存码并唤起微信扫一扫',
-            accentFill: true,
-            height: 46,
-            onTap: () => _handleWeChatOneTap(shareMode: false),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0x22FF9F0A) : const Color(0x18FF9500),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: dark ? const Color(0x48FF9F0A) : const Color(0x40FF9500),
+              width: 0.8,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 1.5),
+                child: Icon(
+                  CupertinoIcons.exclamationmark_triangle_fill,
+                  size: 15,
+                  color: Color(0xFFFF9F0A),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '微信安全限制：此登录码仅支持使用另一台设备（副机/平板/电脑）微信摄像头扫一扫，不支持相册选图或长按识别。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.45,
+                    fontWeight: FontWeight.w600,
+                    color: ApplePalette.label(context),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: AppleGlassPillButton(
-                icon: CupertinoIcons.share,
-                label: '分享到微信识别',
-                height: 40,
-                fontSize: 13,
-                onTap: () => _handleWeChatOneTap(shareMode: true),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: AppleGlassPillButton(
-                icon: CupertinoIcons.qrcode,
-                label: _wxShowQr ? '收起二维码' : '直接显示扫码',
-                height: 40,
-                fontSize: 13,
-                onTap: () async {
-                  setState(() => _wxShowQr = !_wxShowQr);
-                  if (_wxShowQr) {
-                    final sess = await _ensureWxSession();
-                    if (sess != null) unawaited(_startWxPoll(sess.uuid));
-                  }
-                },
-              ),
-            ),
-          ],
-        ),
+        const SizedBox(height: 14),
         if (_wxShowQr && _wxQrBytes != null) ...[
-          const SizedBox(height: 18),
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(18),
+              boxShadow: AppleSurfaceTokens.elevatedShadows(context),
             ),
-            child: Image.memory(_wxQrBytes!, width: 186, height: 186),
+            child: Image.memory(_wxQrBytes!, width: 184, height: 184),
           ),
+          const SizedBox(height: 10),
+        ] else ...[
+          AppleGlassPillButton(
+            icon: CupertinoIcons.qrcode,
+            label: _wxLoading ? '正在获取微信登录码…' : '显示微信登录二维码（供副机拍码）',
+            height: 40,
+            fontSize: 13,
+            onTap: _wxLoading ? () {} : _loadWxQrAuto,
+          ),
+          const SizedBox(height: 10),
         ],
         if (_wxStatus.isNotEmpty) ...[
-          const SizedBox(height: 14),
           Text(
             _wxStatus,
             textAlign: TextAlign.center,
@@ -677,7 +687,44 @@ class _FullLoginSheetBodyState extends State<_FullLoginSheetBody> {
               color: ApplePalette.accent(context),
             ),
           ),
+          const SizedBox(height: 12),
         ],
+        SizedBox(
+          width: double.infinity,
+          child: AppleGlassPillButton(
+            key: const ValueKey('wechat_switch_sms_btn'),
+            icon: CupertinoIcons.chat_bubble_text_fill,
+            label: '只有一台手机？改用手机验证码登录',
+            accentFill: true,
+            height: 44,
+            fontSize: 13.5,
+            onTap: () => _switchMode(_LoginMode.sms),
+          ),
+        ),
+        const SizedBox(height: 9),
+        Row(
+          children: [
+            Expanded(
+              child: AppleGlassPillButton(
+                icon: CupertinoIcons.share,
+                label: '转发到电脑/副机拍码',
+                height: 39,
+                fontSize: 12.5,
+                onTap: () => _handleWeChatOneTap(shareMode: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: AppleGlassPillButton(
+                icon: CupertinoIcons.qrcode,
+                label: '改用酷狗扫码',
+                height: 39,
+                fontSize: 12.5,
+                onTap: () => _switchMode(_LoginMode.qr),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

@@ -56,6 +56,8 @@ class MeluneNativePlayer {
     int startPositionMs = 0,
     bool autoPlay = true,
     Map<String, String>? headers,
+    String? cacheKey,
+    bool allowDefaultCacheKey = true,
   }) async {
     final mergedHeaders = <String, String>{
       ...?song.streamHeaders,
@@ -70,13 +72,17 @@ class MeluneNativePlayer {
         headers: mergedHeaders.isNotEmpty ? mergedHeaders : null,
       );
     }
+    final effectiveCacheKey = cacheKey ??
+        (allowDefaultCacheKey && song.hash.isNotEmpty && !song.isLiveStream
+            ? 'kg_${song.hash.toLowerCase()}'
+            : null);
     final ok = await _safeInvoke<bool>('loadAndPlay', {
       'url': url,
       'autoPlay': autoPlay,
       'trackSeq': trackSeq,
       'queueIndex': queueIndex,
       'startPositionMs': startPositionMs,
-      'cacheKey': song.hash.isNotEmpty && !song.isLiveStream ? 'kg_${song.hash.toLowerCase()}' : null,
+      'cacheKey': effectiveCacheKey,
       'songId': song.id,
       'hash': song.hash,
       'albumId': song.albumId ?? '',
@@ -101,6 +107,8 @@ class MeluneNativePlayer {
     int fadeDurationMs = 950,
     bool autoPlay = true,
     Map<String, String>? headers,
+    String? cacheKey,
+    bool allowDefaultCacheKey = true,
   }) async {
     final mergedHeaders = <String, String>{
       ...?song.streamHeaders,
@@ -115,13 +123,17 @@ class MeluneNativePlayer {
         headers: mergedHeaders.isNotEmpty ? mergedHeaders : null,
       );
     }
+    final effectiveCacheKey = cacheKey ??
+        (allowDefaultCacheKey && song.hash.isNotEmpty && !song.isLiveStream
+            ? 'kg_${song.hash.toLowerCase()}'
+            : null);
     final ok = await _safeInvoke<bool>('loadTrackWithCrossfade', {
       'url': url,
       'autoPlay': autoPlay,
       'trackSeq': trackSeq,
       'queueIndex': queueIndex,
       'fadeDurationMs': fadeDurationMs.clamp(350, 5000),
-      'cacheKey': song.hash.isNotEmpty && !song.isLiveStream ? 'kg_${song.hash.toLowerCase()}' : null,
+      'cacheKey': effectiveCacheKey,
       'songId': song.id,
       'hash': song.hash,
       'albumId': song.albumId ?? '',
@@ -476,11 +488,13 @@ class MeluneNativePlayer {
     ParsedLyrics lyrics, {
     int offsetMs = 0,
     bool showTranslation = true,
+    int? trackSeq,
   }) async {
     if (lyrics.lines.isEmpty) return;
     await _safeInvoke('setLyricsTimeline', {
       'offsetMs': offsetMs,
       'showTranslation': showTranslation,
+      'trackSeq': ?trackSeq,
       'lines': [
         for (final line in lyrics.lines)
           {
@@ -503,6 +517,7 @@ class MeluneNativePlayer {
   /// so vivo OriginOS Atomic Walkman (`vivomusicmix_*`) & Android Auto browse lists stay live (Fixes #139).
   Future<bool> syncBrowseCatalogs({
     List<Song>? queue,
+    int? currentIndex,
     List<Song>? favorites,
     List<Song>? local,
   }) async {
@@ -524,6 +539,7 @@ class MeluneNativePlayer {
     ];
     final payload = <String, dynamic>{
       if (queue != null) 'queue': encode(queue, 120),
+      'currentIndex': ?currentIndex,
       if (favorites != null) 'favorites': encode(favorites, 200),
       if (local != null) 'local': encode(local, 200),
     };
@@ -546,9 +562,39 @@ class MeluneNativeSystem {
   static const _channel = MethodChannel('com.xhd2005.puretone.v3/system');
   static const _sensorChannel = EventChannel('com.xhd2005.puretone.v3/sensors');
   static const _downloadsChannel = EventChannel('com.xhd2005.puretone.v3/downloads');
+  static const _tvKeysChannel = EventChannel('com.xhd2005.puretone.v3/tv_keys');
 
   Stream<({double gx, double gy, double gz})>? _gravityBroadcast;
   Stream<Map<String, dynamic>>? _downloadsBroadcast;
+  Stream<({String key, bool repeat})>? _tvKeysBroadcast;
+
+  /// Native Android TV Activity `dispatchKeyEvent` fallback stream (Fixes #140 / #151).
+  Stream<({String key, bool repeat})> get tvKeyFallbackStream {
+    if (_tvKeysBroadcast != null) return _tvKeysBroadcast!;
+    if (kIsWeb || !Platform.isAndroid) {
+      _tvKeysBroadcast =
+          const Stream<({String key, bool repeat})>.empty().asBroadcastStream();
+      return _tvKeysBroadcast!;
+    }
+    try {
+      _tvKeysBroadcast = _tvKeysChannel
+          .receiveBroadcastStream()
+          .where((event) => event is Map)
+          .map((event) {
+            final map = Map<String, dynamic>.from(event as Map);
+            return (
+              key: (map['key'] ?? '').toString(),
+              repeat: map['repeat'] == true,
+            );
+          })
+          .where((e) => e.key.isNotEmpty)
+          .asBroadcastStream();
+    } catch (_) {
+      _tvKeysBroadcast =
+          const Stream<({String key, bool repeat})>.empty().asBroadcastStream();
+    }
+    return _tvKeysBroadcast!;
+  }
 
   /// On-demand native hardware gravity vector stream (0% battery when nobody listens).
   Stream<({double gx, double gy, double gz})> get gravityStream {

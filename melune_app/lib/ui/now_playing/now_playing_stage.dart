@@ -31,8 +31,13 @@ enum _StageMode { cover, lyrics, queue }
 /// - Classic Apple Music / Coda 2-Column Landscape Studio + permanently built-in Cover Studio (4 modes)
 /// - Hardware-sensor Auto-Landscape (works even with system auto-rotate OFF) + manual rotate toggle!
 class NowPlayingStage extends StatefulWidget {
-  const NowPlayingStage({super.key, required this.onDismiss});
+  const NowPlayingStage({
+    super.key,
+    required this.onDismiss,
+    this.initialTab = 0,
+  });
   final VoidCallback onDismiss;
+  final int initialTab;
 
   @override
   State<NowPlayingStage> createState() => _NowPlayingStageState();
@@ -40,10 +45,15 @@ class NowPlayingStage extends StatefulWidget {
 
 class _NowPlayingStageState extends State<NowPlayingStage>
     with TickerProviderStateMixin {
-  _StageMode _mode = _StageMode.cover;
+  late _StageMode _mode = switch (widget.initialTab) {
+    1 => _StageMode.lyrics,
+    2 => _StageMode.queue,
+    _ => _StageMode.cover,
+  };
   _StageMode _lastSecondaryMode = _StageMode.lyrics;
   late final AnimationController _modeMorphCtrl = AnimationController(
     vsync: this,
+    value: widget.initialTab == 0 ? 0.0 : 1.0,
     duration: const Duration(milliseconds: 300),
     reverseDuration: const Duration(milliseconds: 300),
   );
@@ -1782,15 +1792,19 @@ class _NowPlayingStageState extends State<NowPlayingStage>
           padding: const EdgeInsets.fromLTRB(22, 6, 22, 8),
           child: Row(
             children: [
-              Text(
-                '待播清单 · ${app.queue.length} 首（按住右侧可拖动）',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xE8FFFFFF),
+              Expanded(
+                child: Text(
+                  '待播清单 · ${app.queue.length} 首（按住右侧可拖动）',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xE8FFFFFF),
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               AppleGlassPillButton(
                 icon: app.playMode == PlayMode.shuffle
                     ? CupertinoIcons.shuffle
@@ -1806,9 +1820,11 @@ class _NowPlayingStageState extends State<NowPlayingStage>
               ),
               const SizedBox(width: 6),
               AppleGlassCircleButton(
+                key: const ValueKey('queue_clear_all_btn'),
                 icon: CupertinoIcons.trash,
-                size: 30,
-                iconSize: 14,
+                size: 32,
+                iconSize: 15,
+                iconColor: const Color(0xF0FFFFFF),
                 onArtwork: true,
                 onTap: app.clearQueue,
               ),
@@ -1923,14 +1939,18 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                         ),
                       ),
                     GestureDetector(
+                      key: ValueKey('queue_remove_item_$idx'),
                       behavior: HitTestBehavior.opaque,
                       onTap: () => app.removeFromQueue(idx),
-                      child: const Padding(
-                        padding: EdgeInsets.all(6),
-                        child: Icon(
-                          CupertinoIcons.xmark,
-                          size: 14,
-                          color: Color(0x80FFFFFF),
+                      child: const SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: Center(
+                          child: Icon(
+                            CupertinoIcons.xmark_circle_fill,
+                            size: 17,
+                            color: Color(0xC2FFFFFF),
+                          ),
                         ),
                       ),
                     ),

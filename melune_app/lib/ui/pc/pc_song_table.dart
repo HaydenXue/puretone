@@ -540,7 +540,6 @@ class _PcSongRowState extends State<_PcSongRow> {
                     ? (dark ? const Color(0x06FFFFFF) : const Color(0x040B0D14))
                     : const Color(0x00000000))));
 
-    final badge = widget.song.bestQualityBadge;
     final durSec = widget.song.durationSec;
     final durStr = durSec > 0
         ? '${durSec ~/ 60}:${(durSec % 60).toString().padLeft(2, '0')}'
@@ -633,31 +632,11 @@ class _PcSongRowState extends State<_PcSongRow> {
                                 ),
                               ),
                             ),
-                            if (badge.isNotEmpty) ...[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: badge == 'Hi-Res' || badge == 'FLAC'
-                                      ? accent.withValues(alpha: 0.14)
-                                      : ApplePalette.subtleFill(context),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  badge,
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: badge == 'Hi-Res' || badge == 'FLAC'
-                                        ? accent
-                                        : ApplePalette.secondaryLabel(context),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            const SizedBox(width: 6),
+                            AppleQualityBadge.fromSong(
+                              widget.song,
+                              compact: true,
+                            ),
                           ],
                         ),
                       ),

@@ -141,55 +141,84 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                           () => _coverHovered = false,
                                         ),
                                         child: GestureDetector(
+                                          key: const ValueKey('pc_dock_expand_cover'),
                                           onTap: () {
                                             if (song != null) {
                                               widget.pc.setImmersiveOpen(true);
                                             }
                                           },
-                                          child: Container(
-                                            decoration: BoxDecoration(
-                                              borderRadius:
-                                                  BorderRadius.circular(12),
-                                              boxShadow: [
-                                                BoxShadow(
-                                                  color: accent.withValues(
-                                                    alpha: dark ? 0.30 : 0.16,
+                                          child: AnimatedScale(
+                                            scale: _coverHovered && song != null ? 1.045 : 1.0,
+                                            duration: const Duration(milliseconds: 160),
+                                            curve: Curves.easeOutCubic,
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: accent.withValues(
+                                                      alpha: dark
+                                                          ? (_coverHovered ? 0.42 : 0.28)
+                                                          : (_coverHovered ? 0.24 : 0.14),
+                                                    ),
+                                                    blurRadius: _coverHovered ? 18 : 13,
+                                                    offset: const Offset(0, 4),
                                                   ),
-                                                  blurRadius: 14,
-                                                  offset: const Offset(0, 4),
-                                                ),
-                                              ],
-                                            ),
-                                            child: Stack(
-                                              children: [
-                                                MeluneArtwork(
-                                                  url: app.activeDisplayCoverUrl,
-                                                  size: 50,
-                                                  radius: 12,
-                                                ),
-                                                if (_coverHovered &&
-                                                    song != null)
-                                                  Container(
-                                                    width: 50,
-                                                    height: 50,
-                                                    decoration: BoxDecoration(
-                                                      color: const Color(
-                                                        0x88000000,
+                                                ],
+                                              ),
+                                              child: Stack(
+                                                alignment: Alignment.center,
+                                                children: [
+                                                  MeluneArtwork(
+                                                    url: app.activeDisplayCoverUrl,
+                                                    size: 50,
+                                                    radius: 12,
+                                                  ),
+                                                  AnimatedOpacity(
+                                                    opacity: (_coverHovered && song != null)
+                                                        ? 1.0
+                                                        : 0.0,
+                                                    duration: const Duration(milliseconds: 140),
+                                                    child: Container(
+                                                      width: 50,
+                                                      height: 50,
+                                                      decoration: BoxDecoration(
+                                                        gradient: const LinearGradient(
+                                                          begin: Alignment.topCenter,
+                                                          end: Alignment.bottomCenter,
+                                                          colors: [
+                                                            Color(0x500C0F18),
+                                                            Color(0x880C0F18),
+                                                          ],
+                                                        ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(12),
+                                                        border: Border.all(
+                                                          color: const Color(0x55FFFFFF),
+                                                          width: 0.8,
+                                                        ),
                                                       ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        12,
+                                                      alignment: Alignment.center,
+                                                      child: Container(
+                                                        width: 26,
+                                                        height: 26,
+                                                        decoration: BoxDecoration(
+                                                          color: const Color(0x38FFFFFF),
+                                                          borderRadius:
+                                                              BorderRadius.circular(8),
+                                                        ),
+                                                        alignment: Alignment.center,
+                                                        child: const Icon(
+                                                          CupertinoIcons.chevron_up,
+                                                          size: 15,
+                                                          color: Color(0xFFFFFFFF),
+                                                        ),
                                                       ),
                                                     ),
-                                                    alignment: Alignment.center,
-                                                    child: const Icon(
-                                                      CupertinoIcons
-                                                          .arrow_up_left_arrow_down_right,
-                                                      size: 17,
-                                                      color: Color(0xFFFFFFFF),
-                                                    ),
                                                   ),
-                                              ],
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),

@@ -31,6 +31,7 @@ class DesktopWindowBridge {
                                 bool fullscreen,
                                 bool mini_mode);
   void NotifyTrayAction(const std::string& action);
+  void AppendMiniPositionFields(flutter::EncodableMap* map) const;
 
   flutter::EncodableMap PickFolder();
   flutter::EncodableMap PickFileText();

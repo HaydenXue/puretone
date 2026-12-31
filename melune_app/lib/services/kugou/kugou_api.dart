@@ -94,6 +94,41 @@ class KugouQrPollResult {
   final String userid;
 }
 
+class ExtractedQualityHashes {
+  const ExtractedQualityHashes({
+    this.high,
+    this.flac,
+    this.ogg320,
+    this.mp3320,
+    this.ogg128,
+    this.mp3128,
+  });
+
+  final String? high;
+  final String? flac;
+  final String? ogg320;
+  final String? mp3320;
+  final String? ogg128;
+  final String? mp3128;
+
+  Set<AudioQuality> get availableQualities {
+    final out = <AudioQuality>{};
+    if ((mp3128 ?? '').isNotEmpty || (ogg128 ?? '').isNotEmpty) {
+      out.add(AudioQuality.standard);
+    }
+    if ((mp3320 ?? '').isNotEmpty || (ogg320 ?? '').isNotEmpty) {
+      out.add(AudioQuality.high320);
+    }
+    if ((flac ?? '').isNotEmpty) {
+      out.add(AudioQuality.flac);
+    }
+    if ((high ?? '').isNotEmpty) {
+      out.add(AudioQuality.hiRes);
+    }
+    return out;
+  }
+}
+
 class ResolvedPlayStream {
   const ResolvedPlayStream({
     required this.url,
@@ -104,6 +139,7 @@ class ResolvedPlayStream {
     this.audioTrackIndex = -1,
     this.sourceLabel,
     this.availableQualities,
+    this.qualityCapReason,
   });
 
   final String url;
@@ -114,6 +150,7 @@ class ResolvedPlayStream {
   final int audioTrackIndex;
   final String? sourceLabel;
   final Set<AudioQuality>? availableQualities;
+  final String? qualityCapReason;
 }
 
 class AudioMatchResult {
@@ -2530,78 +2567,707 @@ class KugouApi {
 
   // ==================== STREAM URL, CLIMAX, KRC LYRICS & COMMENTS ====================
 
+  static const List<String> _privUrlQualities = <String>[
+    '128',
+    '320',
+    'flac',
+    'high',
+    'multitrack',
+    'viper_atmos',
+    'viper_tape',
+    'viper_clear',
+    'super',
+  ];
+
+  static int _qualityRank(AudioQuality q) => switch (q) {
+        AudioQuality.standard => 1,
+        AudioQuality.high320 => 2,
+        AudioQuality.flac => 3,
+        AudioQuality.hiRes => 4,
+      };
+
+  static Set<AudioQuality> _qualitiesUpTo(AudioQuality maxQ) {
+    final rank = _qualityRank(maxQ);
+    return {
+      for (final q in AudioQuality.values)
+        if (_qualityRank(q) <= rank) q,
+    };
+  }
+
+  static String? _cleanTierHash(dynamic raw) {
+    final s = (raw ?? '').toString().trim();
+    return s.length >= 16 ? s : null;
+  }
+
+  final Map<String, ({DateTime fetchedAt, Map<String, dynamic> body})>
+      _privilegeLiteCache = {};
+
+  /// Queries KuGou `/v2/get_res_privilege/lite` (`x-router: media.store.kugou.com`) with
+  /// a 5-minute in-memory LRU cache to obtain authoritative `relate_goods` / `trans_param`
+  /// independent per-tier hashes even for playlist / Favorites songs that only carry a 128k hash.
+  Future<Map<String, dynamic>?> getSongPrivilegeLite(
+    String hash, {
+    String? albumId,
+  }) async {
+    final clean = hash.trim().toLowerCase();
+    if (clean.isEmpty) return null;
+    final cacheKey = '$clean|${albumId ?? ''}';
+    final cached = _privilegeLiteCache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.fetchedAt) <
+            const Duration(minutes: 5)) {
+      return cached.body;
+    }
+    try {
+      final res = await _request(
+        path: '/v2/get_res_privilege/lite',
+        method: 'POST',
+        jsonBody: {
+          'appid': KugouCrypto.liteAppid,
+          'area_code': 1,
+          'behavior': 'play',
+          'clientver': KugouCrypto.liteClientver,
+          'need_hash_offset': 1,
+          'relate': 1,
+          'support_verify': 1,
+          'resource': [
+            {
+              'type': 'audio',
+              'page_id': 0,
+              'hash': clean,
+              'album_id': int.tryParse(albumId ?? '0') ?? 0,
+            },
+          ],
+          'qualities': _privUrlQualities,
+        },
+        extraHeaders: {
+          'x-router': 'media.store.kugou.com',
+          'Content-Type': 'application/json',
+        },
+      );
+      if (res.body.isNotEmpty) {
+        _privilegeLiteCache[cacheKey] = (
+          fetchedAt: DateTime.now(),
+          body: res.body,
+        );
+        if (_privilegeLiteCache.length > 80) {
+          _privilegeLiteCache.remove(_privilegeLiteCache.keys.first);
+        }
+        return res.body;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Extracts independent per-tier hashes from KuGou `/v2/get_res_privilege/lite` (`relate_goods`,
+  /// `trans_param`, and `quality_vip`) so Hi-Res / FLAC / 320k NEVER fall back to 128k hashes.
+  static ExtractedQualityHashes extractQualityHashesFromPrivilege(
+    Map<String, dynamic> privBody, {
+    Song? song,
+  }) {
+    final rawData = privBody['data'];
+    final firstData = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? Map<String, dynamic>.from(rawData.first as Map)
+        : (rawData is Map ? Map<String, dynamic>.from(rawData) : const <String, dynamic>{});
+    final goods = firstData['relate_goods'] is List
+        ? (firstData['relate_goods'] as List).whereType<Map>().toList()
+        : const <Map>[];
+    final rawQVip = privBody['quality_vip'];
+    final qVipList = (rawQVip is List &&
+            rawQVip.isNotEmpty &&
+            rawQVip.first is Map &&
+            (rawQVip.first as Map)['qualities'] is List)
+        ? ((rawQVip.first as Map)['qualities'] as List).whereType<Map>().toList()
+        : const <Map>[];
+    final hasAuthoritativeCatalog = goods.isNotEmpty || qVipList.isNotEmpty;
+
+    String? high = hasAuthoritativeCatalog ? null : _cleanTierHash(song?.hashHigh);
+    String? flac = hasAuthoritativeCatalog ? null : _cleanTierHash(song?.hashFlac);
+    String? ogg320;
+    String? mp3320 = hasAuthoritativeCatalog ? null : _cleanTierHash(song?.hash320);
+    String? ogg128;
+    String? mp3128 = _cleanTierHash(song?.hash);
+
+    final transParam = firstData['trans_param'];
+    if (transParam is Map) {
+      ogg320 ??= _cleanTierHash(transParam['ogg_320_hash']);
+      ogg128 ??= _cleanTierHash(transParam['ogg_128_hash']);
+    }
+
+    for (final g in goods) {
+      final h = _cleanTierHash(g['hash']);
+      if (h == null) continue;
+      final info = g['info'] is Map ? g['info'] as Map : const {};
+      final size = _toInt(info['filesize'] ?? g['filesize']) ?? 1;
+      if (size == 0) continue;
+      final lvl = _toInt(g['level']) ?? 0;
+      final q = (g['quality'] ?? '').toString().trim().toLowerCase();
+      final ext = (info['extname'] ?? g['extname'] ?? '').toString().trim().toLowerCase();
+      final br = _toInt(info['bitrate'] ?? g['bitrate']) ?? 0;
+      if (high == null && (lvl == 6 || q == 'high') && ext != 'mp3' && ext != 'ogg') {
+        high = h;
+      } else if (flac == null && (lvl == 5 || q == 'flac') && ext != 'mp3' && ext != 'ogg') {
+        flac = h;
+      } else if (mp3320 == null && (lvl == 4 || q == '320') && (br == 0 || br >= 256)) {
+        mp3320 = h;
+      } else if (ogg128 == null && lvl == 1 && q == '128') {
+        ogg128 = h;
+      } else if (mp3128 == null && (lvl == 2 || q == '128')) {
+        mp3128 = h;
+      }
+    }
+
+    for (final item in qVipList) {
+      final h = _cleanTierHash(item['hash']);
+      if (h == null || item['exists'] == false) continue;
+      final q = (item['quality'] ?? '').toString().trim().toLowerCase();
+      final ext = (item['extname'] ?? '').toString().trim().toLowerCase();
+      if (q == 'high' && high == null && ext != 'mp3' && ext != 'ogg') {
+        high = h;
+      } else if (q == 'flac' && flac == null && ext != 'mp3' && ext != 'ogg') {
+        flac = h;
+      } else if (q == '320') {
+        if (ext == 'ogg') {
+          ogg320 ??= h;
+        } else {
+          mp3320 ??= h;
+        }
+      } else if (q == '128') {
+        if (ext == 'ogg') {
+          ogg128 ??= h;
+        } else {
+          mp3128 ??= h;
+        }
+      }
+    }
+
+    // Never allow duplicated lower-tier hashes to masquerade as higher tiers
+    final low128 = mp3128?.toLowerCase();
+    final mid320 = mp3320?.toLowerCase();
+    final flacH = flac?.toLowerCase();
+    if (mp3320 != null && low128 != null && mp3320.toLowerCase() == low128) {
+      mp3320 = null;
+    }
+    if (flac != null &&
+        ((low128 != null && flac.toLowerCase() == low128) ||
+            (mid320 != null && flac.toLowerCase() == mid320))) {
+      flac = null;
+    }
+    if (high != null &&
+        ((low128 != null && high.toLowerCase() == low128) ||
+            (mid320 != null && high.toLowerCase() == mid320) ||
+            (flacH != null && high.toLowerCase() == flacH))) {
+      high = null;
+    }
+
+    return ExtractedQualityHashes(
+      high: high,
+      flac: flac,
+      ogg320: ogg320,
+      mp3320: mp3320,
+      ogg128: ogg128,
+      mp3128: mp3128,
+    );
+  }
+
+  /// Picks the exact URL matching `desiredQuality` from KuGou `/v6/priv_url` where `url[]`
+  /// aligns index-by-index with `_privUrlQualities` (`[0]=128, [1]=320, [2]=flac, [3]=high`).
+  /// NEVER blindly grabs `url[0]` (128k MP3) when 320k / FLAC / Hi-Res is requested!
+  static String pickPrivUrlForQuality(
+    Map<String, dynamic> body,
+    AudioQuality desiredQuality,
+  ) {
+    final rawData = body['data'];
+    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? Map<String, dynamic>.from(rawData.first as Map)
+        : (rawData is Map ? Map<String, dynamic>.from(rawData) : const <String, dynamic>{});
+    final rawUrlField = firstItem['url'] ?? body['url'];
+
+    bool isValidUrl(String u) =>
+        u.startsWith('http://') || u.startsWith('https://');
+
+    if (rawUrlField is String) {
+      final clean = rawUrlField.trim();
+      return isValidUrl(clean) ? clean : '';
+    }
+    if (rawUrlField is List && rawUrlField.isNotEmpty) {
+      final list = rawUrlField
+          .map((v) => v is String ? v.trim() : '')
+          .toList(growable: false);
+      if (list.length == 1) {
+        return isValidUrl(list.first) ? list.first : '';
+      }
+      final desiredIdx = _privUrlQualities.indexOf(desiredQuality.apiValue);
+      if (desiredIdx >= 0) {
+        var idx = math.min(desiredIdx, list.length - 1);
+        while (idx >= 0) {
+          if (isValidUrl(list[idx])) return list[idx];
+          idx -= 1;
+        }
+      }
+      for (var i = math.min(3, list.length - 1); i >= 0; i--) {
+        if (isValidUrl(list[i])) return list[i];
+      }
+      for (final u in list) {
+        if (isValidUrl(u)) return u;
+      }
+      return '';
+    }
+
+    // Legacy multi-entry list response fallback (each entry has explicit `quality`)
+    if (rawData is List && rawData.length > 1) {
+      final byQ = <AudioQuality, String>{};
+      for (final e in rawData.whereType<Map>()) {
+        final m = Map<String, dynamic>.from(e);
+        final urls = _extractUrls(m);
+        if (urls.isEmpty) continue;
+        final info = m['info'] is Map ? Map<String, dynamic>.from(m['info'] as Map) : const <String, dynamic>{};
+        final q = _parsePrivQualityTag(
+          (m['quality'] ?? info['quality'] ?? '').toString(),
+          ext: (m['extName'] ?? info['extname'] ?? '').toString(),
+          bitRate: _toInt(m['bitRate'] ?? info['bitrate']) ?? 0,
+        );
+        if (q != null) byQ.putIfAbsent(q, () => urls.first);
+      }
+      final order = <AudioQuality>[
+        desiredQuality,
+        if (desiredQuality == AudioQuality.hiRes) AudioQuality.flac,
+        if (desiredQuality == AudioQuality.hiRes || desiredQuality == AudioQuality.flac)
+          AudioQuality.high320,
+        AudioQuality.standard,
+      ];
+      for (final q in order) {
+        if (byQ[q] != null) return byQ[q]!;
+      }
+    }
+
+    final fallback = _extractUrls(body);
+    return fallback.isNotEmpty ? fallback.first : '';
+  }
+
+  /// Extracts all non-empty standard quality slots (`128 / 320 / flac / high`) from `/v6/priv_url`.
+  static Set<AudioQuality> extractPrivUrlAvailableQualities(
+    Map<String, dynamic> body,
+  ) {
+    final out = <AudioQuality>{};
+    final rawData = body['data'];
+    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? Map<String, dynamic>.from(rawData.first as Map)
+        : (rawData is Map ? Map<String, dynamic>.from(rawData) : const <String, dynamic>{});
+    final rawUrlField = firstItem['url'] ?? body['url'];
+    if (rawUrlField is List && rawUrlField.length > 1) {
+      bool isValid(dynamic v) =>
+          v is String && (v.trim().startsWith('http://') || v.trim().startsWith('https://'));
+      if (rawUrlField.isNotEmpty && isValid(rawUrlField[0])) out.add(AudioQuality.standard);
+      if (rawUrlField.length > 1 && isValid(rawUrlField[1])) out.add(AudioQuality.high320);
+      if (rawUrlField.length > 2 && isValid(rawUrlField[2])) out.add(AudioQuality.flac);
+      if (rawUrlField.length > 3 && isValid(rawUrlField[3])) out.add(AudioQuality.hiRes);
+    }
+    return out;
+  }
+
+  /// Intercepts KuGou `fail_process: ['buy']` responses (30s preview URLs for paid tiers).
+  static bool hasBuyFailProcess(Map<String, dynamic> body) {
+    final rawData = body['data'];
+    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? rawData.first as Map
+        : (rawData is Map ? rawData : const {});
+    final fp = body['fail_process'] ?? firstItem['fail_process'];
+    return fp is List && fp.any((x) => (x ?? '').toString().trim().toLowerCase() == 'buy');
+  }
+
+  /// Detects 30s/60s trial snippets honestly from upstream flags, duration, or fileSize/bitrate.
+  static bool isTrialSnippet(
+    Map<String, dynamic> body,
+    int expectedDurationSec, {
+    AudioQuality quality = AudioQuality.standard,
+    String resolvedUrl = '',
+  }) {
+    final rawData = body['data'];
+    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? rawData.first as Map
+        : (rawData is Map ? rawData : const {});
+    final transParam = body['trans_param'] is Map ? body['trans_param'] as Map : const {};
+    if (body['is_try_listen'] == 1 ||
+        body['free_part'] == 1 ||
+        firstItem['is_try_listen'] == 1 ||
+        firstItem['free_part'] == 1 ||
+        firstItem['is_free_part'] == 1 ||
+        transParam['is_free_part'] == 1) {
+      return true;
+    }
+
+    final info = firstItem['info'] is Map ? firstItem['info'] as Map : const {};
+    final rawTimeLen = _toInt(
+          body['timeLength'] ??
+              body['timelength'] ??
+              firstItem['timeLength'] ??
+              firstItem['timelength'] ??
+              info['duration'],
+        ) ??
+        0;
+    final actualSec = rawTimeLen > 1000 ? rawTimeLen / 1000.0 : rawTimeLen.toDouble();
+    if (expectedDurationSec >= 90 &&
+        actualSec > 0 &&
+        actualSec <= 75 &&
+        expectedDurationSec - actualSec >= 30) {
+      return true;
+    }
+    if (actualSec > 75) return false;
+
+    final fileSize = _toInt(
+          body['fileSize'] ??
+              body['filesize'] ??
+              firstItem['fileSize'] ??
+              firstItem['filesize'] ??
+              info['filesize'],
+        ) ??
+        0;
+    final rawBr = _toInt(
+          body['bitRate'] ??
+              body['bitrate'] ??
+              firstItem['bitRate'] ??
+              firstItem['bitrate'] ??
+              info['bitrate'],
+        ) ??
+        0;
+    final normBr = rawBr > 10000 ? rawBr / 1000.0 : rawBr.toDouble();
+    var ext = (body['extName'] ?? body['extname'] ?? info['extname'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (ext.isEmpty && resolvedUrl.isNotEmpty) {
+      final m = RegExp(r'\.(flac|ogg|mp3|m4a|wav|aac)(?:\?|#|$)', caseSensitive: false)
+          .firstMatch(resolvedUrl);
+      if (m != null) ext = m.group(1)!.toLowerCase();
+    }
+    final brKbps = (normBr >= 64 && normBr <= 6400)
+        ? normBr
+        : (ext == 'mp3' || ext == 'ogg' || ext == 'aac' || ext == 'm4a')
+            ? 128.0
+            : (ext == 'flac'
+                ? 700.0
+                : switch (quality) {
+                    AudioQuality.hiRes => 1100.0,
+                    AudioQuality.flac => 700.0,
+                    AudioQuality.high320 => 320.0,
+                    AudioQuality.standard => 128.0,
+                  });
+    if (expectedDurationSec >= 90 && fileSize > 0 && brKbps > 0) {
+      final estSec = (fileSize * 8) / (brKbps * 1000);
+      if (estSec <= 72 && estSec < expectedDurationSec * 0.62) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Computes honest stream quality from real URL extension, bitrate, and filesize/duration
+  /// instead of trusting stale 128k input-hash metadata returned by `/v6/priv_url`.
+  static ({AudioQuality quality, String sourceTag}) formatVerifiedQualityTag(
+    Map<String, dynamic> body,
+    AudioQuality fallbackQuality, {
+    String resolvedUrl = '',
+    int expectedDurationSec = 0,
+  }) {
+    final rawData = body['data'];
+    final firstItem = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+        ? rawData.first as Map
+        : (rawData is Map ? rawData : const {});
+    final info = firstItem['info'] is Map ? firstItem['info'] as Map : const {};
+
+    final rawBitrate = _toInt(
+          body['bitRate'] ??
+              body['bitrate'] ??
+              firstItem['bitRate'] ??
+              firstItem['bitrate'] ??
+              info['bitrate'],
+        ) ??
+        0;
+    var bitRateKbps = rawBitrate > 10000 ? (rawBitrate / 1000).round() : rawBitrate;
+
+    var ext = (body['extName'] ??
+            body['extname'] ??
+            firstItem['extName'] ??
+            firstItem['extname'] ??
+            info['extname'] ??
+            '')
+        .toString()
+        .trim()
+        .toLowerCase();
+
+    var urlExt = '';
+    if (resolvedUrl.isNotEmpty) {
+      final m = RegExp(
+        r'\.(flac|ogg|mp3|m4a|wav|aac|alac|dsf|dff)(?:\?|#|$)',
+        caseSensitive: false,
+      ).firstMatch(resolvedUrl);
+      if (m != null) urlExt = m.group(1)!.toLowerCase();
+    }
+
+    // Prioritize explicit lossless URL extension over stale input-hash lossy body metadata!
+    final isUrlLossless = const {'flac', 'wav', 'alac', 'dsf', 'dff'}.contains(urlExt);
+    final isUrlLossy = const {'mp3', 'ogg', 'aac', 'm4a'}.contains(urlExt);
+    final bodyWasLossy = const {'mp3', 'ogg', 'aac', 'm4a'}.contains(ext);
+    if (isUrlLossless) {
+      ext = urlExt;
+      if (bodyWasLossy && bitRateKbps > 0 && bitRateKbps < 400) {
+        bitRateKbps = 0;
+      }
+    } else if (isUrlLossy && (ext.isEmpty || ext == 'flac' || ext == 'wav')) {
+      ext = urlExt;
+    } else if (ext.isEmpty && urlExt.isNotEmpty) {
+      ext = urlExt;
+    }
+
+    if (bitRateKbps <= 0 && !(isUrlLossless && bodyWasLossy)) {
+      final fileSize = _toInt(
+            body['fileSize'] ??
+                body['filesize'] ??
+                firstItem['fileSize'] ??
+                firstItem['filesize'] ??
+                info['filesize'],
+          ) ??
+          0;
+      final rawTimeLen = _toInt(
+            body['timeLength'] ??
+                body['timelength'] ??
+                firstItem['timeLength'] ??
+                firstItem['timelength'] ??
+                info['duration'],
+          ) ??
+          0;
+      final durSec = rawTimeLen > 1000
+          ? rawTimeLen / 1000.0
+          : (rawTimeLen > 0 ? rawTimeLen.toDouble() : expectedDurationSec.toDouble());
+      if (fileSize > 64000 && durSec >= 15) {
+        bitRateKbps = ((fileSize * 8) / (durSec * 1000)).round();
+      }
+    }
+
+    if (const {'mp3', 'ogg', 'aac', 'm4a'}.contains(ext)) {
+      if (bitRateKbps >= 256 || (bitRateKbps == 0 && fallbackQuality == AudioQuality.high320)) {
+        return (
+          quality: AudioQuality.high320,
+          sourceTag: ext == 'ogg' ? 'OGG 320k' : '高品 320k',
+        );
+      }
+      // If caller selected slot[1]=320 from priv_url whose body still echoed input 128k mp3,
+      // recognize high320 when URL itself is not explicitly a 128k trial path and fallback is 320.
+      if (fallbackQuality == AudioQuality.high320 && bodyWasLossy && bitRateKbps == 128 && rawData is List) {
+        return (
+          quality: AudioQuality.high320,
+          sourceTag: ext == 'ogg' ? 'OGG 320k' : '高品 320k',
+        );
+      }
+      return (
+        quality: AudioQuality.standard,
+        sourceTag: ext == 'ogg' ? 'OGG 128k' : '标准 128k',
+      );
+    }
+
+    if (const {'flac', 'wav', 'alac', 'dsf', 'dff'}.contains(ext)) {
+      if (bitRateKbps >= 1100 || (bitRateKbps == 0 && fallbackQuality == AudioQuality.hiRes)) {
+        return (quality: AudioQuality.hiRes, sourceTag: 'Hi-Res');
+      }
+      return (quality: AudioQuality.flac, sourceTag: '无损 FLAC');
+    }
+
+    if (bitRateKbps >= 1100) return (quality: AudioQuality.hiRes, sourceTag: 'Hi-Res');
+    if (bitRateKbps >= 500) return (quality: AudioQuality.flac, sourceTag: '无损 FLAC');
+    if (bitRateKbps >= 256) return (quality: AudioQuality.high320, sourceTag: '高品 320k');
+    if (bitRateKbps > 0) return (quality: AudioQuality.standard, sourceTag: '标准 128k');
+
+    return switch (fallbackQuality) {
+      AudioQuality.hiRes => (quality: AudioQuality.hiRes, sourceTag: 'Hi-Res'),
+      AudioQuality.flac => (quality: AudioQuality.flac, sourceTag: '无损 FLAC'),
+      AudioQuality.high320 => (quality: AudioQuality.high320, sourceTag: '高品 320k'),
+      AudioQuality.standard => (quality: AudioQuality.standard, sourceTag: '标准 128k'),
+    };
+  }
+
+  /// 1:1 v2.9.1 4-stage official KuGou stream resolution pipeline:
+  /// 1. `/v2/get_res_privilege/lite` resolves independent per-tier hashes (`high/flac/ogg320/mp3320`)
+  ///    even when Playlist / Favorites endpoints only supplied a 128k base hash;
+  /// 2. Interleaved `/v6/priv_url` (slot-indexed URL extraction) + `/v5/url` (`notSign: true`)
+  ///    with honest extension/bitrate verification and `fail_process:['buy']` trial interception;
+  /// 3. KuGou Concept Edition Favorite-Page Unlock (`ppage_id=356753938`);
+  /// 4. Trial snippet fallback (`free_part=1`) only if all full-length paths failed.
   Future<ResolvedPlayStream?> resolveSongStream(
     Song song,
     AudioQuality preferredQuality,
   ) async {
-    final primaryHash = song.hash.isNotEmpty
+    final catalogHash = song.hash.isNotEmpty
         ? song.hash
         : song.hashForQuality(AudioQuality.standard);
+    if (catalogHash.isEmpty) return null;
 
-    // Pass 1: Fast direct `/v5/url` ONLY when this song already carries the EXACT hash
-    // for the user's requested quality tier (never silently downgrade FLAC/Hi-Res to 128K hash!).
-    final exactPreferredHash = song.exactHashForQuality(preferredQuality);
-    if (exactPreferredHash.isNotEmpty) {
-      final exactFound = await _fetchPlayUrlOnce(
-        hash: exactPreferredHash,
-        quality: preferredQuality,
-        albumId: song.albumId,
-        albumAudioId: song.mixSongId,
-        freePart: false,
-      );
-      if (exactFound != null) return exactFound;
+    var hashes = ExtractedQualityHashes(
+      high: _cleanTierHash(song.hashHigh),
+      flac: _cleanTierHash(song.hashFlac),
+      mp3320: _cleanTierHash(song.hash320),
+      mp3128: _cleanTierHash(catalogHash),
+    );
+    var privResolved = false;
+
+    // Stage 1: Resolve authoritative per-tier hashes via `/v2/get_res_privilege/lite`
+    // (critical for Playlist & Favorites tracks that omit hash_flac / hash_320 / hash_high!).
+    final privBody = await getSongPrivilegeLite(catalogHash, albumId: song.albumId);
+    if (privBody != null) {
+      hashes = extractQualityHashesFromPrivilege(privBody, song: song);
+      privResolved = true;
+    }
+    final catalogAvail = privResolved ? hashes.availableQualities : null;
+
+    // Build deduplicated resolution attempts matching v2.9.1 `urlResolver.ts`
+    final attempts = <({String hash, String quality, AudioQuality label, bool useNew})>[];
+    final seen = <String>{};
+    void pushAttempt(String? h, String q, AudioQuality label, {bool useNew = false}) {
+      final clean = (h ?? '').trim();
+      if (clean.isEmpty) return;
+      final key = '${clean.toLowerCase()}|$q|${useNew ? 'new' : 'v5'}';
+      if (seen.add(key)) {
+        attempts.add((hash: clean, quality: q, label: label, useNew: useNew));
+      }
     }
 
-    // Pass 2: `/v6/priv_url` (1:1 v2.9.1 `song_url_new.js`) — resolves 128K/320K/FLAC/Hi-Res
-    // directly from `primaryHash` even when FM / Search / Playlist endpoints omitted high-tier hashes!
-    if (primaryHash.isNotEmpty) {
-      final privFull = await _fetchPrivUrlOnce(
-        song: song,
-        hash: primaryHash,
-        preferredQuality: preferredQuality,
-        freePart: false,
-      );
-      if (privFull != null) return privFull;
+    if (preferredQuality == AudioQuality.hiRes) {
+      pushAttempt(hashes.high ?? catalogHash, 'high', AudioQuality.hiRes, useNew: true);
+      pushAttempt(hashes.high, 'high', AudioQuality.hiRes, useNew: false);
+      pushAttempt(hashes.flac ?? catalogHash, 'flac', AudioQuality.flac, useNew: true);
+      pushAttempt(hashes.flac, 'flac', AudioQuality.flac, useNew: false);
+      pushAttempt(hashes.ogg320, '320', AudioQuality.high320, useNew: false);
+      pushAttempt(hashes.mp3320, '320', AudioQuality.high320, useNew: false);
+      pushAttempt(hashes.mp3320 ?? catalogHash, '320', AudioQuality.high320, useNew: true);
+    } else if (preferredQuality == AudioQuality.flac) {
+      pushAttempt(hashes.flac ?? catalogHash, 'flac', AudioQuality.flac, useNew: true);
+      pushAttempt(hashes.flac, 'flac', AudioQuality.flac, useNew: false);
+      pushAttempt(hashes.ogg320, '320', AudioQuality.high320, useNew: false);
+      pushAttempt(hashes.mp3320, '320', AudioQuality.high320, useNew: false);
+      pushAttempt(hashes.mp3320 ?? catalogHash, '320', AudioQuality.high320, useNew: true);
+    } else if (preferredQuality == AudioQuality.high320) {
+      pushAttempt(hashes.ogg320, '320', AudioQuality.high320, useNew: false);
+      pushAttempt(hashes.mp3320, '320', AudioQuality.high320, useNew: false);
+      pushAttempt(hashes.mp3320 ?? catalogHash, '320', AudioQuality.high320, useNew: true);
     }
 
-    // Pass 3: Lower-tier exact hash fallback via `/v5/url`
-    final fallbackOrder = <AudioQuality>[
-      if (preferredQuality != AudioQuality.flac) AudioQuality.flac,
-      if (preferredQuality != AudioQuality.high320) AudioQuality.high320,
-      if (preferredQuality != AudioQuality.standard) AudioQuality.standard,
-    ];
-    for (final q in fallbackOrder) {
-      final h = song.exactHashForQuality(q);
-      if (h.isEmpty) continue;
-      final found = await _fetchPlayUrlOnce(
-        hash: h,
-        quality: q,
-        albumId: song.albumId,
-        albumAudioId: song.mixSongId,
-        freePart: false,
+    pushAttempt(hashes.ogg128, '128', AudioQuality.standard, useNew: false);
+    pushAttempt(hashes.mp3128 ?? catalogHash, '128', AudioQuality.standard, useNew: false);
+    pushAttempt(catalogHash, '', AudioQuality.standard, useNew: false);
+    pushAttempt(catalogHash, '128', AudioQuality.standard, useNew: true);
+
+    final desiredRank = _qualityRank(preferredQuality);
+    ResolvedPlayStream? bestOfficial;
+    ResolvedPlayStream? fallbackTrial;
+    final probedTiers = <AudioQuality>{};
+    final discoveredAvail = <AudioQuality>{...?catalogAvail};
+    var sawBuyReject = false;
+
+    ResolvedPlayStream finalizeWinner(ResolvedPlayStream winner) {
+      final winRank = _qualityRank(winner.quality);
+      final merged = <AudioQuality>{
+        ...discoveredAvail,
+        ..._qualitiesUpTo(winner.quality),
+      };
+      final honestAvail = merged.where((q) {
+        final r = _qualityRank(q);
+        if (r <= winRank) return true;
+        return !probedTiers.contains(q);
+      }).toSet();
+      String? capReason;
+      if (winRank < desiredRank) {
+        capReason = sawBuyReject
+            ? '该曲高音质需 VIP / 曲库权限 · 当前以 ${winner.quality.label} 播放'
+            : '当前曲目最高支持 ${winner.quality.label}，已自动匹配';
+      }
+      return ResolvedPlayStream(
+        url: winner.url,
+        quality: winner.quality,
+        isTrial: winner.isTrial,
+        durationMs: winner.durationMs,
+        headers: winner.headers,
+        sourceLabel: winner.sourceLabel,
+        availableQualities: honestAvail.isNotEmpty ? honestAvail : {winner.quality},
+        qualityCapReason: capReason,
       );
-      if (found != null) return found;
     }
 
-    // Pass 4: Trial fallback (free_part=1) for unsubscribed VIP tracks via `/v5/url` then `/v6/priv_url`
-    if (primaryHash.isNotEmpty) {
-      final trialV5 = await _fetchPlayUrlOnce(
-        hash: primaryHash,
-        quality: AudioQuality.standard,
-        albumId: song.albumId,
-        albumAudioId: song.mixSongId,
-        freePart: true,
-      );
-      if (trialV5 != null) return trialV5;
-
-      return _fetchPrivUrlOnce(
-        song: song,
-        hash: primaryHash,
-        preferredQuality: AudioQuality.standard,
-        freePart: true,
-      );
+    for (var i = 0; i < attempts.length; i++) {
+      final a = attempts[i];
+      probedTiers.add(a.label);
+      final res = a.useNew
+          ? await _fetchPrivUrlOnce(
+              song: song,
+              hash: a.hash,
+              preferredQuality: a.label,
+              freePart: false,
+            )
+          : await _fetchPlayUrlOnce(
+              hash: a.hash,
+              quality: a.label,
+              qualityParamOverride: a.quality,
+              albumId: song.albumId,
+              albumAudioId: song.mixSongId,
+              expectedDurationSec: song.durationSec,
+              freePart: false,
+            );
+      if (res == null) continue;
+      if (res.availableQualities != null) {
+        discoveredAvail.addAll(res.availableQualities!);
+      }
+      if (res.isTrial) {
+        sawBuyReject = true;
+        fallbackTrial ??= res;
+        continue;
+      }
+      final candRank = _qualityRank(res.quality);
+      if (bestOfficial == null || candRank > _qualityRank(bestOfficial.quality)) {
+        bestOfficial = res;
+      }
+      final remainingBetter = candRank < desiredRank &&
+          attempts.skip(i + 1).any((rem) => _qualityRank(rem.label) > candRank);
+      if (candRank >= desiredRank || (!remainingBetter && candRank >= _qualityRank(a.label))) {
+        return finalizeWinner(bestOfficial);
+      }
     }
-    return null;
+
+    if (bestOfficial != null) {
+      return finalizeWinner(bestOfficial);
+    }
+
+    // Stage 3: KuGou Concept Edition Official Favorite-Page Unlock (`ppage_id=356753938`)
+    final favUnlock = await _fetchPlayUrlOnce(
+      hash: catalogHash,
+      quality: AudioQuality.standard,
+      qualityParamOverride: '',
+      albumId: song.albumId,
+      albumAudioId: song.mixSongId,
+      expectedDurationSec: song.durationSec,
+      ppageIdOverride: '356753938',
+      freePart: false,
+    );
+    if (favUnlock != null && !favUnlock.isTrial) {
+      return finalizeWinner(favUnlock);
+    }
+
+    // Stage 4: Trial fallback (`free_part=1`) for unsubscribed VIP tracks
+    if (fallbackTrial != null) return fallbackTrial;
+    final trialV5 = await _fetchPlayUrlOnce(
+      hash: catalogHash,
+      quality: AudioQuality.standard,
+      albumId: song.albumId,
+      albumAudioId: song.mixSongId,
+      expectedDurationSec: song.durationSec,
+      freePart: true,
+    );
+    if (trialV5 != null) return trialV5;
+
+    return _fetchPrivUrlOnce(
+      song: song,
+      hash: catalogHash,
+      preferredQuality: AudioQuality.standard,
+      freePart: true,
+    );
   }
 
   static AudioQuality? _parsePrivQualityTag(String raw, {String ext = '', int bitRate = 0}) {
@@ -2638,7 +3304,7 @@ class KugouApi {
       final dataMap = <String, dynamic>{
         'area_code': '1',
         'behavior': 'play',
-        'qualities': ['128', '320', 'flac', 'high', 'viper_atmos', 'viper_clear'],
+        'qualities': _privUrlQualities,
         'resource': {
           'album_audio_id': song.mixSongId ?? 0,
           'collect_list_id': '3',
@@ -2678,65 +3344,49 @@ class KugouApi {
         extraHeaders: {'x-router': 'tracker.kugou.com'},
         ensureValidDfid: true,
       );
-      final data = res.body['data'];
-      if (data is List) {
-        final byQuality = <AudioQuality, ({String url, int durMs})>{};
-        String? anyUrl;
-        AudioQuality anyQuality = freePart ? AudioQuality.standard : preferredQuality;
-        int anyDurMs = 0;
+      if (res.body.isEmpty) return null;
 
-        for (final entry in data) {
-          if (entry is! Map) continue;
-          final map = Map<String, dynamic>.from(entry);
-          final urls = _extractUrls(map);
-          if (urls.isEmpty) continue;
-          final info = map['info'] is Map ? Map<String, dynamic>.from(map['info'] as Map) : const <String, dynamic>{};
-          final qRaw = (map['quality'] ?? info['quality'] ?? '').toString();
-          final ext = (map['extName'] ?? info['extname'] ?? info['extName'] ?? '').toString();
-          final br = _toInt(map['bitRate'] ?? info['bitrate'] ?? info['bitRate']) ?? 0;
-          final durRaw = _toInt(info['duration'] ?? map['timeLength']) ?? 0;
-          final durMs = durRaw > 0 && durRaw < 10000 ? durRaw * 1000 : durRaw;
-          final parsedQ = _parsePrivQualityTag(qRaw, ext: ext, bitRate: br);
-          if (parsedQ != null) {
-            byQuality.putIfAbsent(parsedQ, () => (url: urls.first, durMs: durMs));
-          }
-          anyUrl ??= urls.first;
-          if (parsedQ != null) anyQuality = parsedQ;
-          if (anyDurMs == 0) anyDurMs = durMs;
-        }
+      final chosenUrl = pickPrivUrlForQuality(res.body, preferredQuality);
+      if (chosenUrl.isEmpty) return null;
 
-        final availSet = byQuality.keys.isNotEmpty ? byQuality.keys.toSet() : null;
-        final desiredOrder = <AudioQuality>[
-          preferredQuality,
-          if (preferredQuality == AudioQuality.hiRes) AudioQuality.flac,
-          if (preferredQuality == AudioQuality.hiRes || preferredQuality == AudioQuality.flac)
-            AudioQuality.high320,
-          if (preferredQuality != AudioQuality.standard) AudioQuality.standard,
-          if (preferredQuality == AudioQuality.standard) AudioQuality.high320,
-          if (preferredQuality == AudioQuality.standard) AudioQuality.flac,
-        ];
-        for (final targetQ in desiredOrder) {
-          final hit = byQuality[targetQ];
-          if (hit != null) {
-            return ResolvedPlayStream(
-              url: hit.url,
-              quality: targetQ,
-              isTrial: freePart,
-              durationMs: hit.durMs,
-              availableQualities: availSet,
-            );
-          }
-        }
-        if (anyUrl != null) {
-          return ResolvedPlayStream(
-            url: anyUrl,
-            quality: anyQuality,
-            isTrial: freePart,
-            durationMs: anyDurMs,
-            availableQualities: availSet,
-          );
-        }
+      // Intercept paid-tier 30s previews when probing above 128k
+      if (!freePart &&
+          preferredQuality != AudioQuality.standard &&
+          hasBuyFailProcess(res.body)) {
+        return null;
       }
+
+      final verified = formatVerifiedQualityTag(
+        res.body,
+        preferredQuality,
+        resolvedUrl: chosenUrl,
+        expectedDurationSec: song.durationSec,
+      );
+      final trial = freePart ||
+          isTrialSnippet(
+            res.body,
+            song.durationSec,
+            quality: verified.quality,
+            resolvedUrl: chosenUrl,
+          );
+      final rawData = res.body['data'];
+      final firstMap = (rawData is List && rawData.isNotEmpty && rawData.first is Map)
+          ? rawData.first as Map
+          : (rawData is Map ? rawData : const {});
+      final info = firstMap['info'] is Map ? firstMap['info'] as Map : const {};
+      final durRaw = _toInt(info['duration'] ?? firstMap['timeLength'] ?? res.body['timeLength']) ?? 0;
+      final durMs = durRaw > 0 && durRaw < 10000 ? durRaw * 1000 : durRaw;
+      final avail = extractPrivUrlAvailableQualities(res.body);
+      avail.add(verified.quality);
+
+      return ResolvedPlayStream(
+        url: chosenUrl,
+        quality: verified.quality,
+        isTrial: trial,
+        durationMs: durMs,
+        sourceLabel: verified.sourceTag,
+        availableQualities: avail,
+      );
     } catch (_) {}
     return null;
   }
@@ -2744,11 +3394,15 @@ class KugouApi {
   Future<ResolvedPlayStream?> _fetchPlayUrlOnce({
     required String hash,
     required AudioQuality quality,
+    String? qualityParamOverride,
     String? albumId,
     int? albumAudioId,
+    int expectedDurationSec = 0,
+    String? ppageIdOverride,
     required bool freePart,
   }) async {
     try {
+      final qParam = qualityParamOverride ?? quality.apiValue;
       final res = await _request(
         path: '/v5/url',
         method: 'GET',
@@ -2759,31 +3413,52 @@ class KugouApi {
           'ssa_flag': 'is_fromtrack',
           'version': 11430,
           'page_id': 967177915,
-          'quality': quality.apiValue,
+          if (qParam.isNotEmpty) 'quality': qParam,
           'album_audio_id': albumAudioId ?? 0,
           'behavior': 'play',
           'pid': 411,
           'cmd': 26,
           'pidversion': 3001,
           'IsFreePart': freePart ? 1 : 0,
-          'ppage_id': '356753938,823673182,967485191',
+          'ppage_id': ppageIdOverride ?? '356753938,823673182,967485191',
           'cdnBackup': 1,
           'module': '',
           'clientver': 11430,
         },
         extraHeaders: {'x-router': 'trackercdn.kugou.com'},
         encryptKey: true,
+        notSign: true,
         ensureValidDfid: true,
       );
       final urls = _extractUrls(res.body);
       if (urls.isNotEmpty) {
+        if (!freePart &&
+            quality != AudioQuality.standard &&
+            hasBuyFailProcess(res.body)) {
+          return null;
+        }
+        final chosenUrl = urls.first;
+        final verified = formatVerifiedQualityTag(
+          res.body,
+          quality,
+          resolvedUrl: chosenUrl,
+          expectedDurationSec: expectedDurationSec,
+        );
+        final trial = freePart ||
+            isTrialSnippet(
+              res.body,
+              expectedDurationSec,
+              quality: verified.quality,
+              resolvedUrl: chosenUrl,
+            );
         final dur = _toInt(res.body['timeLength'] ?? res.body['timelen']) ?? 0;
         final durMs = dur > 0 && dur < 10000 ? dur * 1000 : dur;
         return ResolvedPlayStream(
-          url: urls.first,
-          quality: quality,
-          isTrial: freePart,
+          url: chosenUrl,
+          quality: verified.quality,
+          isTrial: trial,
           durationMs: durMs,
+          sourceLabel: verified.sourceTag,
         );
       }
     } catch (_) {}
@@ -4061,6 +4736,10 @@ class KugouApi {
       return '';
     }
 
+    final hqObj = raw['HQ'] is Map ? raw['HQ'] as Map : const {};
+    final sqObj = raw['SQ'] is Map ? raw['SQ'] as Map : const {};
+    final hrObj = raw['HiRes'] is Map ? raw['HiRes'] as Map : const {};
+
     final hash128 = pickStr([
       raw['hash'],
       raw['FileHash'],
@@ -4068,23 +4747,47 @@ class KugouApi {
       audioInfo['hash'],
       audioInfo['hash_128'],
     ]);
-    final hash320 = pickStr([
+    var hash320 = pickStr([
       raw['hash_320'],
       raw['HQFileHash'],
       raw['320hash'],
+      hqObj['Hash'],
+      hqObj['hash'],
       audioInfo['hash_320'],
     ]);
-    final hashFlac = pickStr([
+    var hashFlac = pickStr([
       raw['hash_flac'],
+      raw['hashflac'],
       raw['SQFileHash'],
       raw['sqhash'],
+      sqObj['Hash'],
+      sqObj['hash'],
       audioInfo['hash_flac'],
     ]);
-    final hashHigh = pickStr([
+    var hashHigh = pickStr([
       raw['hash_high'],
+      raw['high_hash'],
       raw['HiResFileHash'],
+      hrObj['Hash'],
+      hrObj['hash'],
       audioInfo['hash_high'],
     ]);
+
+    if (raw['relate_goods'] is List) {
+      for (final g in (raw['relate_goods'] as List).whereType<Map>()) {
+        final gh = (g['hash'] ?? '').toString().trim();
+        if (gh.length < 16) continue;
+        final lvl = _toInt(g['level']) ?? 0;
+        final q = (g['quality'] ?? '').toString().trim().toLowerCase();
+        if (hashHigh.isEmpty && (lvl == 6 || q == 'high')) {
+          hashHigh = gh;
+        } else if (hashFlac.isEmpty && (lvl == 5 || q == 'flac')) {
+          hashFlac = gh;
+        } else if (hash320.isEmpty && (lvl == 4 || q == '320')) {
+          hash320 = gh;
+        }
+      }
+    }
 
     final hash = hash128.isNotEmpty
         ? hash128

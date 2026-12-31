@@ -23,6 +23,9 @@ class MeluneConnectService extends ChangeNotifier {
   static const _prefsPairedKey = 'v3.connect.pairedPeer.v1';
   static const _prefsHostAutoStartKey = 'v3.connect.hostAutoStart.v1';
   static const _prefsClientDeviceIdKey = 'v3.connect.clientDeviceId.v1';
+  static const _prefsCustomDeviceNameKey = 'v3.connect.customDeviceName.v1';
+
+  bool _hasCustomDeviceName = false;
 
   /// Derives the exact same-account HMAC secret as MELUNE v2.9.1 PC/Android (`meluneConnectService.ts`).
   /// Accepts either a raw KuGou `userid` or an already-derived `user-<id>:melune-connect-v1` string.
@@ -136,37 +139,65 @@ class MeluneConnectService extends ChangeNotifier {
     }
   }
 
+  String _defaultLocalDeviceName() {
+    if (MeluneEditionConfig.isCompiledTv) return '弥音电视';
+    if (MeluneEditionConfig.isCompiledCar) return '弥音车机';
+    if (Platform.isWindows) return '弥音 Windows';
+    if (Platform.isMacOS) return '弥音 Mac';
+    if (Platform.isLinux) return '弥音 Linux';
+    if (Platform.isIOS) return '弥音 iPhone';
+    return '弥音手机';
+  }
+
+  /// Strict compile-time edition-locked platform identity (`#150`).
+  /// Prevents Android Mobile builds from ever leaking `android-tv` or `"客厅电视"`.
+  String get localPlatformTag {
+    if (MeluneEditionConfig.isCompiledTv) return 'android-tv';
+    if (MeluneEditionConfig.isCompiledCar) return 'android-car';
+    if (Platform.isWindows) return 'windows';
+    if (Platform.isMacOS) return 'macos';
+    if (Platform.isIOS) return 'ios';
+    if (Platform.isLinux) return 'linux';
+    if (hostPlatform == 'android-tablet') return 'android-tablet';
+    return 'android-phone';
+  }
+
+  String get localPlatformLabel => deviceLabelForPlatform(localPlatformTag);
+
   Future<void> _ensureClientIdentity() async {
-    if (deviceName == '弥音手机' || deviceName.trim().isEmpty) {
-      if (MeluneEditionConfig.isCompiledTv) {
-        deviceName = '弥音电视';
-      } else if (MeluneEditionConfig.isCompiledCar) {
-        deviceName = '弥音车机';
-      } else if (Platform.isWindows) {
-        deviceName = '弥音 Windows';
-      } else if (Platform.isMacOS) {
-        deviceName = '弥音 Mac';
-      } else if (Platform.isLinux) {
-        deviceName = '弥音 Linux';
-      } else if (Platform.isIOS) {
-        deviceName = '弥音 iPhone';
-      }
-    }
-    if (deviceId.isNotEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = (prefs.getString(_prefsClientDeviceIdKey) ?? '').trim();
-      if (saved.isNotEmpty) {
-        deviceId = saved;
-        return;
+      final custom = (prefs.getString(_prefsCustomDeviceNameKey) ?? '').trim();
+      if (custom.isNotEmpty) {
+        _hasCustomDeviceName = true;
+        deviceName = custom;
+      } else {
+        _hasCustomDeviceName = false;
+        if (deviceName == '弥音手机' ||
+            deviceName.trim().isEmpty ||
+            (!MeluneEditionConfig.isCompiledTv &&
+                (deviceName.contains('客厅电视') || deviceName.contains('弥音电视')))) {
+          deviceName = _defaultLocalDeviceName();
+        }
       }
-      final prefix = _clientPlatformTag.replaceAll('android-', '');
-      final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
-      final generated = '$prefix-${ts.substring(ts.length > 10 ? ts.length - 10 : 0)}';
-      deviceId = generated;
-      await prefs.setString(_prefsClientDeviceIdKey, generated);
+      if (deviceId.isEmpty) {
+        final saved = (prefs.getString(_prefsClientDeviceIdKey) ?? '').trim();
+        if (saved.isNotEmpty) {
+          deviceId = saved;
+        } else {
+          final prefix = localPlatformTag.replaceAll('android-', '');
+          final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
+          final generated =
+              '$prefix-${ts.substring(ts.length > 10 ? ts.length - 10 : 0)}';
+          deviceId = generated;
+          await prefs.setString(_prefsClientDeviceIdKey, generated);
+        }
+      }
     } catch (_) {
-      deviceId = 'melune-${DateTime.now().millisecondsSinceEpoch.toRadixString(16)}';
+      if (deviceName.trim().isEmpty) deviceName = _defaultLocalDeviceName();
+      if (deviceId.isEmpty) {
+        deviceId = 'melune-${DateTime.now().millisecondsSinceEpoch.toRadixString(16)}';
+      }
     }
   }
 
@@ -231,9 +262,24 @@ class MeluneConnectService extends ChangeNotifier {
     hostPort = (info['port'] as num?)?.toInt() ?? 0;
     hostPin = (info['pin'] ?? '').toString();
     deviceId = (info['deviceId'] ?? deviceId).toString();
-    deviceName = (info['deviceName'] ?? deviceName).toString();
+    final incomingName = (info['deviceName'] ?? '').toString().trim();
+    if (incomingName.isNotEmpty) {
+      final staleTvLeak = !MeluneEditionConfig.isCompiledTv &&
+          !_hasCustomDeviceName &&
+          (incomingName.contains('客厅电视') || incomingName.contains('弥音电视'));
+      deviceName = staleTvLeak ? _defaultLocalDeviceName() : incomingName;
+    }
     final hp = (info['platform'] ?? '').toString().trim();
-    if (hp.isNotEmpty) hostPlatform = hp;
+    if (hp.isNotEmpty) {
+      // Never let a stale non-edition platform overwrite our strict compiled edition tag (#150)
+      if (MeluneEditionConfig.isCompiledTv) {
+        hostPlatform = 'android-tv';
+      } else if (MeluneEditionConfig.isCompiledCar) {
+        hostPlatform = 'android-car';
+      } else if (hp != 'android-tv' && hp != 'android-car') {
+        hostPlatform = hp;
+      }
+    }
     pairingUrl = (info['pairingUrl'] ?? '').toString();
     nasTrackCount = (info['nasTrackCount'] as num?)?.toInt() ?? 0;
     nasLosslessCount = (info['nasLosslessCount'] as num?)?.toInt() ?? 0;
@@ -318,9 +364,42 @@ class MeluneConnectService extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnectClient(String deviceId) async {
-    final info = await MeluneNativeSystem.instance.lanHostDisconnectClient(deviceId);
-    _applyHostInfo(info);
+  Future<void> setCustomDeviceName(
+    String rawName, {
+    MeluneAppState? app,
+  }) async {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) return;
+    final clean = trimmed.length > 28 ? trimmed.substring(0, 28) : trimmed;
+    _hasCustomDeviceName = true;
+    deviceName = clean;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsCustomDeviceNameKey, clean);
+    } catch (_) {}
+    notifyListeners();
+    final info = await MeluneNativeSystem.instance.lanHostSetDeviceName(clean);
+    if (info.isNotEmpty && info['deviceName'] != null) {
+      _applyHostInfo(info);
+    }
+    app?.showToast('设备名称已更新为「$clean」');
+  }
+
+  Future<void> disconnectClient(
+    String targetDeviceId, {
+    MeluneAppState? app,
+  }) async {
+    final clean = targetDeviceId.trim();
+    if (clean.isEmpty) return;
+    connectedClients = connectedClients
+        .where((c) => (c['deviceId'] ?? '').toString().trim() != clean)
+        .toList();
+    notifyListeners();
+    final info = await MeluneNativeSystem.instance.lanHostDisconnectClient(clean);
+    if (info.isNotEmpty && info['connectedClients'] is List) {
+      _applyHostInfo(info);
+    }
+    app?.showToast('已断开该设备连接');
   }
 
   Future<void> syncLocalLibraryToHost(MeluneAppState app) async {
@@ -562,7 +641,7 @@ class MeluneConnectService extends ChangeNotifier {
   }
 
   Future<void> discoverPeers({MeluneAppState? app}) async {
-    if (scanning) return;
+    if (scanning || disableAutoStartInTests) return;
     if (app != null && !hostRunning) {
       await startHost(app, silent: true);
     } else if (_boundApp != null && !hostRunning) {
@@ -726,16 +805,7 @@ class MeluneConnectService extends ChangeNotifier {
     }
   }
 
-  String get _clientPlatformTag {
-    if (hostPlatform.isNotEmpty) return hostPlatform;
-    if (MeluneEditionConfig.isCompiledTv) return 'android-tv';
-    if (MeluneEditionConfig.isCompiledCar) return 'android-car';
-    if (Platform.isWindows) return 'windows';
-    if (Platform.isMacOS) return 'macos';
-    if (Platform.isIOS) return 'ios';
-    if (Platform.isLinux) return 'linux';
-    return 'android-phone';
-  }
+  String get _clientPlatformTag => localPlatformTag;
 
   Future<({bool ok, String message})> _finalizePairSuccess({
     required String ip,

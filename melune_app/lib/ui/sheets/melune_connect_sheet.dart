@@ -89,6 +89,9 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
       TextEditingController(text: '${widget.initialPort ?? 43828}');
   final TextEditingController _pinCtrl = TextEditingController();
   final TextEditingController _nasQueryCtrl = TextEditingController();
+  final TextEditingController _renameCtrl = TextEditingController();
+  final FocusNode _renameFocus = FocusNode();
+  bool _editingDeviceName = false;
   bool _pairingBusy = false;
 
   // WebDAV state
@@ -130,6 +133,8 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
     _portCtrl.dispose();
     _pinCtrl.dispose();
     _nasQueryCtrl.dispose();
+    _renameCtrl.dispose();
+    _renameFocus.dispose();
     _wdUrlCtrl.dispose();
     _wdUserCtrl.dispose();
     _wdPassCtrl.dispose();
@@ -307,15 +312,48 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '本机接力服务端',
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                            color: ApplePalette.label(context),
-                          ),
+                        Row(
+                          children: [
+                            Icon(
+                              _platformIcon(_svc.localPlatformTag),
+                              size: 16,
+                              color: accent,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                _svc.deviceName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: ApplePalette.label(context),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                _svc.localPlatformLabel,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: accent,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: 3),
                         Text(
                           _svc.hostRunning
                               ? '其他弥音设备扫描下方二维码或输入 PIN 即可互控'
@@ -328,19 +366,94 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
+                  AppleGlassPillButton(
+                    label: _editingDeviceName ? '收起' : '重命名',
+                    height: 32,
+                    horizontalPadding: 10,
+                    fontSize: 11.5,
+                    onTap: () {
+                      setState(() {
+                        _editingDeviceName = !_editingDeviceName;
+                        if (_editingDeviceName) {
+                          _renameCtrl.text = _svc.deviceName;
+                        }
+                      });
+                      if (_editingDeviceName) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted) _renameFocus.requestFocus();
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 6),
                   AppleGlassPillButton(
                     label: _svc.hostRunning ? '停止' : '开启服务',
                     accentFill: !_svc.hostRunning,
-                    height: 34,
-                    horizontalPadding: 14,
-                    fontSize: 12.5,
+                    height: 32,
+                    horizontalPadding: 12,
+                    fontSize: 12,
                     onTap: () => _svc.hostRunning
                         ? _svc.stopHost(app)
                         : _svc.startHost(app),
                   ),
                 ],
               ),
+              if (_editingDeviceName) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: ApplePalette.subtleFill(context),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: accent.withValues(alpha: 0.45),
+                            width: 0.9,
+                          ),
+                        ),
+                        alignment: Alignment.centerLeft,
+                        child: EditableText(
+                          controller: _renameCtrl,
+                          focusNode: _renameFocus,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: ApplePalette.label(context),
+                          ),
+                          cursorColor: accent,
+                          backgroundCursorColor: const Color(0x00000000),
+                          onSubmitted: (v) async {
+                            if (v.trim().isEmpty) return;
+                            await _svc.setCustomDeviceName(v, app: app);
+                            if (mounted) {
+                              setState(() => _editingDeviceName = false);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AppleGlassPillButton(
+                      label: '保存名称',
+                      accentFill: true,
+                      height: 32,
+                      horizontalPadding: 12,
+                      fontSize: 12,
+                      onTap: () async {
+                        final v = _renameCtrl.text.trim();
+                        if (v.isEmpty) return;
+                        await _svc.setCustomDeviceName(v, app: app);
+                        if (mounted) {
+                          setState(() => _editingDeviceName = false);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ],
               if (_svc.hostRunning && _svc.pairingUrl.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Row(
@@ -532,11 +645,11 @@ class _MeluneConnectSheetState extends State<_MeluneConnectSheet> {
                               ),
                             ),
                             AppleGlassPillButton(
-                              label: '移除',
+                              label: '断开移除',
                               height: 26,
                               horizontalPadding: 9,
                               fontSize: 11,
-                              onTap: () => _svc.disconnectClient(cid),
+                              onTap: () => _svc.disconnectClient(cid, app: app),
                             ),
                           ],
                         ),

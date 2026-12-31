@@ -1089,26 +1089,24 @@ class _HomeQuickHubGrid extends StatelessWidget {
     final allIds = allEntries.map((e) => e.id).toList();
     showCompactSheet<void>(
       context: context,
+      detents: const [0.68, 0.90],
       builder: (ctx) => ListenableBuilder(
         listenable: app,
         builder: (c, _) {
           final orderedIds = app.resolvedHomeShortcutIds(allIds);
+          final dark = ApplePalette.isDark(c);
           return AppleGlassSheetSurface(
-            compact: true,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                18,
-                10,
-                18,
-                MediaQuery.paddingOf(c).bottom + 20,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const AppleSheetGrabber(),
-                  const SizedBox(height: 12),
-                  Row(
+            key: const ValueKey('home_shortcuts_customize_sheet'),
+            maxHeightFactor: 0.90,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 10),
+                const AppleSheetGrabber(),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
                     children: [
                       Expanded(
                         child: Column(
@@ -1117,13 +1115,14 @@ class _HomeQuickHubGrid extends StatelessWidget {
                             Text(
                               '自定义主页快捷入口',
                               style: TextStyle(
-                                fontSize: 17.5,
+                                fontSize: 18,
                                 fontWeight: FontWeight.w800,
                                 color: ApplePalette.label(c),
                               ),
                             ),
+                            const SizedBox(height: 2),
                             Text(
-                              '自由调整内置功能与插件卡片排序或显示状态',
+                              '按住左侧手柄拖拽排序，或使用右侧箭头微调与显隐',
                               style: TextStyle(
                                 fontSize: 11.5,
                                 color: ApplePalette.secondaryLabel(c),
@@ -1148,129 +1147,167 @@ class _HomeQuickHubGrid extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 360),
-                    child: SingleChildScrollView(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: ApplePalette.groupedCard(c),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: ApplePalette.cardBorder(c)),
+                ),
+                const SizedBox(height: 12),
+                // Full-height Expanded ReorderableList (Fixes #139: ZERO 360px cap / bottom void!)
+                Expanded(
+                  child: CustomScrollView(
+                    key: const ValueKey('home_shortcuts_reorder_list'),
+                    physics: const BouncingScrollPhysics(),
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          2,
+                          16,
+                          MediaQuery.paddingOf(c).bottom + 24,
                         ),
-                        child: Column(
-                          children: [
-                            for (var i = 0; i < orderedIds.length; i++) ...[
-                              if (i > 0) const AppleHairline(indent: 54),
-                              Builder(
-                                builder: (_) {
-                                  final id = orderedIds[i];
-                                  final item = map[id]!;
-                                  final hidden =
-                                      app.hiddenHomeShortcuts.contains(id);
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 9,
+                        sliver: SliverReorderableList(
+                          itemCount: orderedIds.length,
+                          onReorderItem: (oldIdx, newIdx) =>
+                              app.reorderHomeShortcut(
+                            oldIdx,
+                            newIdx > oldIdx ? newIdx + 1 : newIdx,
+                            allIds,
+                          ),
+                          proxyDecorator: (child, index, animation) =>
+                              DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: dark
+                                  ? const Color(0xF022242E)
+                                  : const Color(0xF5FFFFFF),
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x55000000),
+                                  blurRadius: 22,
+                                  offset: Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: child,
+                          ),
+                          itemBuilder: (_, i) {
+                            final id = orderedIds[i];
+                            final item = map[id]!;
+                            final hidden = app.hiddenHomeShortcuts.contains(id);
+                            return Container(
+                              key: ValueKey('home_shortcut_row_$id'),
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: ApplePalette.groupedCard(c),
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: ApplePalette.cardBorder(c),
+                                  width: 0.75,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  ReorderableDragStartListener(
+                                    index: i,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        right: 9,
+                                        top: 4,
+                                        bottom: 4,
+                                      ),
+                                      child: Icon(
+                                        CupertinoIcons.line_horizontal_3,
+                                        size: 16,
+                                        color: ApplePalette.tertiaryLabel(c),
+                                      ),
                                     ),
-                                    child: Row(
+                                  ),
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: item.gradient,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      item.icon,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        Container(
-                                          width: 32,
-                                          height: 32,
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                              colors: item.gradient,
-                                            ),
-                                            borderRadius:
-                                                BorderRadius.circular(9),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Icon(
-                                            item.icon,
-                                            size: 15.5,
-                                            color: Colors.white,
+                                        Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: hidden
+                                                ? ApplePalette.tertiaryLabel(c)
+                                                : ApplePalette.label(c),
                                           ),
                                         ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                item.title,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: hidden
-                                                      ? ApplePalette
-                                                          .tertiaryLabel(c)
-                                                      : ApplePalette.label(c),
-                                                ),
-                                              ),
-                                              Text(
-                                                item.subtitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: ApplePalette
-                                                      .secondaryLabel(c),
-                                                ),
-                                              ),
-                                            ],
+                                        Text(
+                                          item.subtitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color:
+                                                ApplePalette.secondaryLabel(c),
                                           ),
-                                        ),
-                                        AppleGlassCircleButton(
-                                          icon: CupertinoIcons.chevron_up,
-                                          size: 28,
-                                          iconSize: 13,
-                                          onTap: () => app.moveHomeShortcut(
-                                            id,
-                                            -1,
-                                            allIds,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        AppleGlassCircleButton(
-                                          icon: CupertinoIcons.chevron_down,
-                                          size: 28,
-                                          iconSize: 13,
-                                          onTap: () => app.moveHomeShortcut(
-                                            id,
-                                            1,
-                                            allIds,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        AppleGlassCircleButton(
-                                          icon: hidden
-                                              ? CupertinoIcons.eye_slash
-                                              : CupertinoIcons.eye_fill,
-                                          size: 28,
-                                          iconSize: 13.5,
-                                          active: !hidden,
-                                          onTap: () =>
-                                              app.toggleHomeShortcutVisible(id),
                                         ),
                                       ],
                                     ),
-                                  );
-                                },
+                                  ),
+                                  AppleGlassCircleButton(
+                                    icon: CupertinoIcons.chevron_up,
+                                    size: 28,
+                                    iconSize: 13,
+                                    onTap: () =>
+                                        app.moveHomeShortcut(id, -1, allIds),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  AppleGlassCircleButton(
+                                    icon: CupertinoIcons.chevron_down,
+                                    size: 28,
+                                    iconSize: 13,
+                                    onTap: () =>
+                                        app.moveHomeShortcut(id, 1, allIds),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  AppleGlassCircleButton(
+                                    icon: hidden
+                                        ? CupertinoIcons.eye_slash
+                                        : CupertinoIcons.eye_fill,
+                                    size: 28,
+                                    iconSize: 13.5,
+                                    active: !hidden,
+                                    onTap: () =>
+                                        app.toggleHomeShortcutVisible(id),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ],
+                            );
+                          },
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           );
         },

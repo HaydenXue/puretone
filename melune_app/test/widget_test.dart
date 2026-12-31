@@ -15,12 +15,14 @@ import 'package:melune_v3/ui/sheets/song_action_sheet.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
 import 'package:melune_v3/ui/widgets/plugin_panel_renderer.dart';
+import 'package:melune_v3/ui/widgets/startup_modals.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    MeluneStartupGuards.disableInTests = true;
     final pd = TestWidgetsFlutterBinding.instance.platformDispatcher;
     pd.localeTestValue = const Locale('zh', 'CN');
     pd.localesTestValue = const [Locale('zh', 'CN')];

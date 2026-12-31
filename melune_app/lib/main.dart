@@ -16,6 +16,7 @@ import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
 import 'package:melune_v3/ui/shell/melune_shell.dart';
 import 'package:melune_v3/ui/shell/tv_shell.dart';
+import 'package:melune_v3/ui/widgets/startup_modals.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 void main() {
@@ -137,8 +138,14 @@ class _MeluneV3AppState extends State<MeluneV3App> {
         ? (dark ? const Color(0xFFE5E7F0) : const Color(0xFF1C1D24))
         : seed;
     final onAccent = ApplePalette.accentForeground(accent);
+    final isWindows = !kIsWeb && Platform.isWindows;
 
     return ThemeData(
+      // Crisp ClearType vector CJK font on Windows (fixes #156 SimSun bitmap jaggedness!)
+      fontFamily: isWindows ? 'Microsoft YaHei UI' : null,
+      fontFamilyFallback: isWindows
+          ? const ['Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'sans-serif']
+          : null,
       colorScheme: base.copyWith(
         primary: accent,
         onPrimary: onAccent,
@@ -258,7 +265,7 @@ class _MeluneV3AppState extends State<MeluneV3App> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                child!,
+                MeluneStartupGuards(child: child!),
                 ListenableBuilder(
                   listenable: _appState,
                   builder: (ctx, _) {

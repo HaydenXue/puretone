@@ -210,6 +210,44 @@ class AppleSheetGrabber extends StatelessWidget {
   }
 }
 
+/// Unified 5-Platform MELUNE Design Tokens (Mobile / Tablet / PC / TV / Car):
+/// Standardizes radii, rim highlights, soft borders, and layered ambient shadows across
+/// every shell so all 5 form factors share one cohesive Apple Music × MELUNE craft language.
+abstract final class AppleSurfaceTokens {
+  static const double radiusCoverSmall = 10.0;
+  static const double radiusCard = 16.0;
+  static const double radiusIsland = 22.0;
+  static const double radiusSheet = 26.0;
+  static const double radiusPill = 999.0;
+
+  static Color softBorder(BuildContext context) =>
+      ApplePalette.isDark(context)
+          ? const Color(0x16FFFFFF)
+          : const Color(0x14000000);
+
+  static Color topRimSheen(BuildContext context) =>
+      ApplePalette.isDark(context)
+          ? const Color(0x2EFFFFFF)
+          : const Color(0xCCFFFFFF);
+
+  static List<BoxShadow> elevatedShadows(BuildContext context) {
+    final dark = ApplePalette.isDark(context);
+    return [
+      BoxShadow(
+        color: const Color(0xFF000000).withValues(alpha: dark ? 0.36 : 0.08),
+        blurRadius: 28,
+        spreadRadius: -4,
+        offset: const Offset(0, 12),
+      ),
+      BoxShadow(
+        color: const Color(0xFF000000).withValues(alpha: dark ? 0.18 : 0.04),
+        blurRadius: 8,
+        offset: const Offset(0, 2),
+      ),
+    ];
+  }
+}
+
 /// Original MELUNE v2.9.1 × Apple Music iOS 27 Pure Cool-Neutral Surface & Ink Palette.
 /// Zero HCT surface tint contamination: pure #000000/#111217 dark & #FFFFFF/#F3F4F8 light.
 abstract final class ApplePalette {
@@ -1009,15 +1047,16 @@ class AppleGlassSheetSurface extends StatelessWidget {
   }
 }
 
-/// Compact adaptive bottom form sheet helper (hugs content height cleanly — zero empty bottom block!).
+/// Compact adaptive bottom form sheet helper with customizable snap detents.
 Future<T?> showCompactSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  List<double> detents = const [0.92],
 }) {
   final app = MeluneAppScope.maybeOf(context);
   return showSheet<T>(
     context: context,
-    props: const SheetProps(detents: [0.92]),
+    props: SheetProps(detents: detents),
     builder: (ctx) => app != null
         ? MeluneAppScope(state: app, child: builder(ctx))
         : builder(ctx),

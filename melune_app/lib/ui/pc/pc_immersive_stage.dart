@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
@@ -46,6 +47,7 @@ class PcImmersiveStage extends StatefulWidget {
     required this.onClose,
     required this.onToggleFullscreen,
     this.isFullscreen = false,
+    this.isTransitioning = false,
     this.initialMode = PcImmersiveMode.studio,
   });
 
@@ -53,6 +55,7 @@ class PcImmersiveStage extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onToggleFullscreen;
   final bool isFullscreen;
+  final bool isTransitioning;
   final PcImmersiveMode initialMode;
 
   @override
@@ -116,6 +119,83 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
         _ => null,
       };
 
+  void _openStageContextMenu(BuildContext context, Offset globalPos, MeluneAppState app) {
+    final song = app.currentSong;
+    final bridge = DesktopWindowBridge.instance;
+    final curLyric = app.liveLyricNotifier.value.trim();
+    widget.pc.showContextMenu(
+      PcContextMenuRequest(
+        position: globalPos,
+        items: [
+          PcContextMenuItem(
+            icon: app.isPlaying ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+            label: app.isPlaying ? '暂停播放' : '继续播放',
+            onTap: () => unawaited(app.togglePlay()),
+          ),
+          PcContextMenuItem(
+            icon: CupertinoIcons.forward_fill,
+            label: '下一首',
+            onTap: () => unawaited(app.nextTrack()),
+          ),
+          if (song != null)
+            PcContextMenuItem(
+              icon: app.isFavorite(song) ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
+              label: app.isFavorite(song) ? '取消红心收藏' : '加入我喜欢的音乐',
+              dividerAfter: true,
+              onTap: () => unawaited(app.toggleFavorite(song)),
+            ),
+          PcContextMenuItem(
+            icon: CupertinoIcons.sparkles,
+            label: '切换下一沉浸视效（${_mode.labelOf(context)}）',
+            onTap: () {
+              final nextIdx = (_mode.index + 1) % PcImmersiveMode.values.length;
+              setState(() => _mode = PcImmersiveMode.values[nextIdx]);
+            },
+          ),
+          PcContextMenuItem(
+            icon: CupertinoIcons.slider_horizontal_3,
+            label: '音效与音质（${app.activeQuality.label}）',
+            onTap: () => showAudioEffectSheet(context),
+          ),
+          PcContextMenuItem(
+            icon: CupertinoIcons.textformat,
+            label: '歌词工坊与净化',
+            onTap: () => showLyricWorkshopSheet(context),
+          ),
+          if (curLyric.isNotEmpty)
+            PcContextMenuItem(
+              icon: CupertinoIcons.doc_on_doc,
+              label: '复制当前句歌词',
+              dividerAfter: true,
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: curLyric));
+                app.showToast('已复制当前句歌词');
+              },
+            ),
+          PcContextMenuItem(
+            icon: CupertinoIcons.captions_bubble,
+            label: bridge.desktopLyricsVisible.value ? '关闭桌面悬浮歌词' : '开启桌面悬浮歌词',
+            onTap: () {
+              final next = !bridge.desktopLyricsVisible.value;
+              unawaited(
+                bridge.setDesktopLyrics(
+                  visible: next,
+                  line: curLyric.isNotEmpty ? curLyric : (song?.title ?? '弥音 · MELUNE'),
+                  subLine: song?.artist ?? '',
+                ),
+              );
+            },
+          ),
+          PcContextMenuItem(
+            icon: CupertinoIcons.chevron_down,
+            label: '退出全屏大屏',
+            onTap: widget.onClose,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = MeluneAppScope.of(context);
@@ -127,22 +207,25 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
         : const Color(0xFF6B96FF);
     final visualMode = _mappedVisualMode(_mode);
 
-    return MouseRegion(
-      onHover: (_) => _bumpHud(),
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: _bumpHud,
-        child: Stack(
-          key: const ValueKey('pc_immersive_stage'),
-          fit: StackFit.expand,
-          children: [
-            // Living GLSL Multi-Blob Silk Backdrop
-            RepaintBoundary(
-              child: MeluneFluidBackdrop(
-                colors: app.fluidColors,
-                animate: app.isPlaying,
+    return AppleInlineGlassScope(
+      inline: true,
+      child: MouseRegion(
+        onHover: (_) => _bumpHud(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _bumpHud,
+          onSecondaryTapUp: (d) => _openStageContextMenu(context, d.globalPosition, app),
+          child: Stack(
+            key: const ValueKey('pc_immersive_stage'),
+            fit: StackFit.expand,
+            children: [
+              // Living GLSL Multi-Blob Silk Backdrop (paused during slide transition for locked 120fps!)
+              RepaintBoundary(
+                child: MeluneFluidBackdrop(
+                  colors: app.fluidColors,
+                  animate: !widget.isTransitioning && app.isPlaying,
+                ),
               ),
-            ),
             const IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -506,6 +589,7 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -604,30 +688,11 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 3.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0x22FFFFFF),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: const Color(0x32FFFFFF),
-                                width: 0.7,
-                              ),
-                            ),
-                            child: Text(
-                              app.audioSpec.displayLabel.isNotEmpty
-                                  ? app.audioSpec.displayLabel
-                                  : app.activeQuality.label,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.4,
-                                color: Color(0xE0FFFFFF),
-                              ),
-                            ),
+                          AppleQualityBadge(
+                            label: app.audioSpec.displayLabel.isNotEmpty
+                                ? app.audioSpec.displayLabel
+                                : app.activeQuality.label,
+                            onArtwork: true,
                           ),
                         ],
                       ),
@@ -645,6 +710,7 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
               horizontalPadding: 20,
               bottomPadding: 56,
               fontSizeOverride: 27.0,
+              disableBlur: widget.isTransitioning,
             ),
           ),
         ],
@@ -708,6 +774,7 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                   bottomPadding: 56,
                   fontSizeOverride: 30.0,
                   forceCenterAlign: true,
+                  disableBlur: widget.isTransitioning,
                 ),
               ),
             ),

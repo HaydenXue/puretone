@@ -35,8 +35,8 @@ android {
         applicationId = "com.xhd2005.puretone"
         minSdk = 24
         targetSdk = 35
-        versionCode = 311
-        versionName = "3.0.0-beta.8"
+        versionCode = 312
+        versionName = "3.0.0-beta.9"
 
         // Strictly align packaged native ABIs with Flutter's compiled target-platform(s)
         // so transitive AARs (androidx.datastore / dartjni) NEVER leak orphan x86_64 or

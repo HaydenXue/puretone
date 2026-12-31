@@ -67,16 +67,10 @@ class PcSidebar extends StatelessWidget {
         color: dark ? prismTokens.sidebarBgDark : prismTokens.sidebarBgLight,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: dark ? const Color(0x26FFFFFF) : const Color(0x70FFFFFF),
+          color: AppleSurfaceTokens.softBorder(context),
           width: 0.9,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF000000).withValues(alpha: dark ? 0.24 : 0.05),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        boxShadow: AppleSurfaceTokens.elevatedShadows(context),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

@@ -57,10 +57,22 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
 
   // TV Focus Nodes (Fixes Issue #140 XGIMI H3 / Android 8.0 TV remote unresponsive!)
   final FocusNode _rootFocusNode = FocusNode(debugLabel: 'tv_root_focus');
+  final FocusNode _progressFocusNode = FocusNode(debugLabel: 'tv_progress_focus');
+  final FocusNode _searchFieldFocus = FocusNode(debugLabel: 'tv_search_field');
   late final List<FocusNode> _tabFocusNodes = List.generate(
     5,
     (i) => FocusNode(debugLabel: 'tv_tab_focus_$i'),
   );
+  StreamSubscription<({String key, bool repeat})>? _tvKeySub;
+  DateTime _lastFlutterKeyAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _searchFieldFocused = false;
+  static const List<String> _tvPresetNames = [
+    '客厅电视',
+    '卧室电视',
+    '家庭影院',
+    '影音室电视',
+    '弥音电视',
+  ];
 
   // TV Search state
   final TextEditingController _searchCtrl = TextEditingController();
@@ -73,10 +85,152 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   void initState() {
     super.initState();
     _connect.addListener(_onConnectTick);
+    _searchFieldFocus.addListener(_onSearchFieldFocusChange);
+    HardwareKeyboard.instance.addHandler(_recordFlutterHardwareKey);
+    _tvKeySub = MeluneNativeSystem.instance.tvKeyFallbackStream.listen(
+      _onNativeTvKeyFallback,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _tabFocusNodes[_tab.clamp(0, _tabFocusNodes.length - 1)].requestFocus();
     });
+  }
+
+  void _onSearchFieldFocusChange() {
+    if (mounted && _searchFieldFocused != _searchFieldFocus.hasFocus) {
+      setState(() => _searchFieldFocused = _searchFieldFocus.hasFocus);
+    }
+  }
+
+  bool _recordFlutterHardwareKey(KeyEvent event) {
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      _lastFlutterKeyAt = DateTime.now();
+    }
+    return false;
+  }
+
+  void _onNativeTvKeyFallback(({String key, bool repeat}) ev) {
+    if (!mounted) return;
+    if (DateTime.now().difference(_lastFlutterKeyAt).inMilliseconds < 45) {
+      return;
+    }
+    handleNativeTvKey(ev.key, repeat: ev.repeat);
+  }
+
+  void _handleTvBack(MeluneAppState app) {
+    if (_tab == 2 && _openPlaylist != null) {
+      setState(() => _openPlaylist = null);
+      return;
+    }
+    if (_tab != 0) {
+      _selectTab(0, app);
+      return;
+    }
+    if (_topBarHidden) {
+      setState(() => _topBarHidden = false);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAt != null && now.difference(_lastBackAt!).inSeconds < 2) {
+      SystemNavigator.pop();
+    } else {
+      _lastBackAt = now;
+      app.showToast('再按一次返回键退出弥音 TV');
+    }
+  }
+
+  /// Native Android `dispatchKeyEvent` fallback router (Layer 2 of 3-layer TV fix).
+  /// Guarantees Android 8–10 OEM TV boxes (XGIMI / Dangbei / MiBox / Sony) never drop D-pad events!
+  void handleNativeTvKey(String key, {bool repeat = false}) {
+    if (!mounted) return;
+    final app = MeluneAppScope.maybeOf(context);
+    if (app == null) return;
+    final isPureCinema = _tab == 0 && _topBarHidden;
+
+    switch (key) {
+      case 'menu':
+        _openAudioFxWithFocus(context);
+        return;
+      case 'playPause':
+        unawaited(app.togglePlay());
+        return;
+      case 'next':
+        unawaited(app.nextTrack());
+        return;
+      case 'prev':
+        unawaited(app.previousTrack());
+        return;
+      case 'back':
+        _handleTvBack(app);
+        return;
+    }
+
+    // Decoupled progress-bar scrubbing (#151) when progress bar holds focus
+    if (_progressFocusNode.hasFocus && (key == 'left' || key == 'right')) {
+      final durMs = app.effectiveDurationMs;
+      if (durMs > 0) {
+        final delta = (repeat ? 10000 : 5000) * (key == 'right' ? 1 : -1);
+        final nextMs = (app.interpolatedPositionMs + delta).clamp(0, durMs);
+        unawaited(app.seekTo(nextMs));
+      }
+      return;
+    }
+
+    if (isPureCinema && (key == 'up' || key == 'left')) {
+      setState(() => _topBarHidden = false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _tabFocusNodes[_tab].requestFocus();
+      });
+      return;
+    }
+
+    final primary = FocusManager.instance.primaryFocus;
+    final unclaimed = primary == null || primary == _rootFocusNode;
+    if (key == 'select') {
+      if (!unclaimed && primary.context != null) {
+        final invoked = Actions.maybeInvoke<ActivateIntent>(
+          primary.context!,
+          const ActivateIntent(),
+        );
+        if (invoked != null) return;
+      }
+      if (_tab == 0) {
+        unawaited(app.togglePlay());
+      } else {
+        _tabFocusNodes[_tab].requestFocus();
+      }
+      return;
+    }
+
+    if (unclaimed) {
+      if (_topBarHidden) setState(() => _topBarHidden = false);
+      if (key == 'right') {
+        final next = (_tab + 1).clamp(0, 4);
+        _selectTab(next, app);
+        _tabFocusNodes[next].requestFocus();
+      } else if (key == 'left') {
+        final prev = (_tab - 1).clamp(0, 4);
+        _selectTab(prev, app);
+        _tabFocusNodes[prev].requestFocus();
+      } else {
+        _tabFocusNodes[_tab].requestFocus();
+      }
+      return;
+    }
+
+    final dir = switch (key) {
+      'up' => TraversalDirection.up,
+      'down' => TraversalDirection.down,
+      'left' => TraversalDirection.left,
+      'right' => TraversalDirection.right,
+      _ => null,
+    };
+    if (dir != null) {
+      final moved = primary.focusInDirection(dir);
+      if (!moved && dir == TraversalDirection.up && !_topBarHidden) {
+        _tabFocusNodes[_tab].requestFocus();
+      }
+    }
   }
 
   void _onConnectTick() {
@@ -100,8 +254,13 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   @override
   void dispose() {
     _cinemaAutoHideTimer?.cancel();
+    _tvKeySub?.cancel();
+    HardwareKeyboard.instance.removeHandler(_recordFlutterHardwareKey);
+    _searchFieldFocus.removeListener(_onSearchFieldFocusChange);
     _connect.removeListener(_onConnectTick);
     _rootFocusNode.dispose();
+    _progressFocusNode.dispose();
+    _searchFieldFocus.dispose();
     for (final n in _tabFocusNodes) {
       n.dispose();
     }
@@ -213,25 +372,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_tab == 2 && _openPlaylist != null) {
-          setState(() => _openPlaylist = null);
-          return;
-        }
-        if (_tab != 0) {
-          _selectTab(0, app);
-          return;
-        }
-        if (_topBarHidden) {
-          setState(() => _topBarHidden = false);
-          return;
-        }
-        final now = DateTime.now();
-        if (_lastBackAt != null && now.difference(_lastBackAt!).inSeconds < 2) {
-          SystemNavigator.pop();
-        } else {
-          _lastBackAt = now;
-          app.showToast('再按一次返回键退出弥音 TV');
-        }
+        _handleTvBack(app);
       },
       child: FocusTraversalGroup(
         policy: ReadingOrderTraversalPolicy(),
@@ -594,82 +735,16 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                         SizedBox(height: compact ? 14 : 20),
                         ValueListenableBuilder<int>(
                           valueListenable: app.positionMsNotifier,
-                          builder: (_, posMs, _) {
-                            final ratio =
-                                durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
-                            return Column(
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(99),
-                                  child: SizedBox(
-                                    height: 5.5,
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        const ColoredBox(
-                                          color: Color(0x2EFFFFFF),
-                                        ),
-                                        FractionallySizedBox(
-                                          alignment: Alignment.centerLeft,
-                                          widthFactor: ratio,
-                                          child: const ColoredBox(
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 7),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      formatClockMs(posMs),
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                        color: Color(0xA6FFFFFF),
-                                      ),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0x22FFFFFF),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        app.audioSpec.displayLabel.isNotEmpty
-                                            ? app.audioSpec.displayLabel
-                                            : app.activeQuality.label,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xD8FFFFFF),
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      formatClockMs(durMs),
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                        color: Color(0xA6FFFFFF),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            );
-                          },
+                          builder: (_, posMs, _) => _TvFocusableProgressBar(
+                            focusNode: _progressFocusNode,
+                            positionMs: posMs,
+                            durationMs: durMs,
+                            qualityLabel: app.audioSpec.displayLabel.isNotEmpty
+                                ? app.audioSpec.displayLabel
+                                : app.activeQuality.label,
+                            onSeekMs: (ms) => unawaited(app.seekTo(ms)),
+                            onTogglePlay: () => unawaited(app.togglePlay()),
+                          ),
                         ),
                         SizedBox(height: compact ? 14 : 20),
                         Row(
@@ -1091,13 +1166,29 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
         Row(
           children: [
             Expanded(
-              child: Container(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
                 height: 52,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 decoration: BoxDecoration(
-                  color: const Color(0x22FFFFFF),
+                  color: _searchFieldFocused
+                      ? const Color(0x36FFFFFF)
+                      : const Color(0x22FFFFFF),
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0x36FFFFFF)),
+                  border: Border.all(
+                    color: _searchFieldFocused
+                        ? Colors.white
+                        : const Color(0x36FFFFFF),
+                    width: _searchFieldFocused ? 2.2 : 1.0,
+                  ),
+                  boxShadow: _searchFieldFocused
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x55FFFFFF),
+                            blurRadius: 18,
+                          ),
+                        ]
+                      : null,
                 ),
                 child: Row(
                   children: [
@@ -1110,6 +1201,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                     Expanded(
                       child: TextField(
                         controller: _searchCtrl,
+                        focusNode: _searchFieldFocus,
                         maxLines: 1,
                         textInputAction: TextInputAction.search,
                         style: const TextStyle(fontSize: 16, color: Colors.white),
@@ -1276,16 +1368,323 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                         ),
                       ],
                       const SizedBox(height: 18),
-                      _TvChipButton(
-                        icon: CupertinoIcons.refresh,
-                        label: '刷新配对码',
-                        onActivate: () => _connect.rotatePin(app),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0x26FFFFFF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '本机：${_connect.deviceName} · ${_connect.localPlatformLabel}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          _TvChipButton(
+                            icon: CupertinoIcons.pencil,
+                            label: '切换设备名',
+                            onActivate: () {
+                              final curIdx =
+                                  _tvPresetNames.indexOf(_connect.deviceName);
+                              final nextName =
+                                  _tvPresetNames[(curIdx + 1) % _tvPresetNames.length];
+                              unawaited(
+                                _connect.setCustomDeviceName(nextName, app: app),
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 10),
+                          _TvChipButton(
+                            icon: CupertinoIcons.refresh,
+                            label: '刷新配对码',
+                            onActivate: () => _connect.rotatePin(app),
+                          ),
+                        ],
                       ),
+                      if (_connect.connectedClients.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        Text(
+                          '已连接设备 (${_connect.connectedClients.length})',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xC6FFFFFF),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            for (final c in _connect.connectedClients)
+                              _TvChipButton(
+                                icon: CupertinoIcons.xmark_circle,
+                                label:
+                                    '断开 ${(c['deviceName'] ?? '设备').toString()}',
+                                onActivate: () => _connect.disconnectClient(
+                                  (c['deviceId'] ?? '').toString(),
+                                  app: app,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dedicated TV Remote-Focusable Progress Bar (`#151`):
+/// - When focused, `ArrowLeft` / `ArrowRight` (including long-press repeat!) seeks ±5s / ±10s
+///   and returns `KeyEventResult.handled` so it NEVER collides with track switching!
+class _TvFocusableProgressBar extends StatefulWidget {
+  const _TvFocusableProgressBar({
+    required this.focusNode,
+    required this.positionMs,
+    required this.durationMs,
+    required this.qualityLabel,
+    required this.onSeekMs,
+    required this.onTogglePlay,
+  });
+
+  final FocusNode focusNode;
+  final int positionMs;
+  final int durationMs;
+  final String qualityLabel;
+  final ValueChanged<int> onSeekMs;
+  final VoidCallback onTogglePlay;
+
+  @override
+  State<_TvFocusableProgressBar> createState() =>
+      _TvFocusableProgressBarState();
+}
+
+class _TvFocusableProgressBarState extends State<_TvFocusableProgressBar> {
+  bool _focused = false;
+  int? _previewMs;
+  Timer? _previewClearTimer;
+
+  @override
+  void dispose() {
+    _previewClearTimer?.cancel();
+    super.dispose();
+  }
+
+  void _stepSeek(int deltaMs) {
+    final dur = widget.durationMs;
+    if (dur <= 0) return;
+    final base = _previewMs ?? widget.positionMs;
+    final next = (base + deltaMs).clamp(0, dur);
+    setState(() => _previewMs = next);
+    widget.onSeekMs(next);
+    _previewClearTimer?.cancel();
+    _previewClearTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _previewMs = null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final durMs = widget.durationMs;
+    final posMs = _previewMs ?? widget.positionMs;
+    final ratio = durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
+
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTogglePlay();
+            return null;
+          },
+        ),
+      },
+      child: Focus(
+        key: const ValueKey('tv_focusable_progress_bar'),
+        focusNode: widget.focusNode,
+        onFocusChange: (f) => setState(() => _focused = f),
+        onKeyEvent: (_, ev) {
+          if (ev is! KeyDownEvent && ev is! KeyRepeatEvent) {
+            return KeyEventResult.ignored;
+          }
+          final key = ev.logicalKey;
+          final isRepeat = ev is KeyRepeatEvent;
+          if (key == LogicalKeyboardKey.arrowLeft) {
+            _stepSeek(isRepeat ? -10000 : -5000);
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.arrowRight) {
+            _stepSeek(isRepeat ? 10000 : 5000);
+            return KeyEventResult.handled;
+          }
+          if (ev is KeyDownEvent &&
+              (key == LogicalKeyboardKey.select ||
+                  key == LogicalKeyboardKey.enter ||
+                  key == LogicalKeyboardKey.numpadEnter ||
+                  key == LogicalKeyboardKey.gameButtonA ||
+                  key == LogicalKeyboardKey.space)) {
+            widget.onTogglePlay();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.focusNode.requestFocus(),
+          child: Column(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: EdgeInsets.symmetric(
+                  horizontal: _focused ? 6 : 0,
+                  vertical: _focused ? 6 : 2,
+                ),
+                decoration: BoxDecoration(
+                  color: _focused ? const Color(0x20FFFFFF) : const Color(0x00000000),
+                  borderRadius: BorderRadius.circular(999),
+                  border: _focused
+                      ? Border.all(color: Colors.white, width: 2.0)
+                      : null,
+                  boxShadow: _focused
+                      ? const [
+                          BoxShadow(
+                            color: Color(0x55FFFFFF),
+                            blurRadius: 18,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: LayoutBuilder(
+                  builder: (_, box) {
+                    final w = box.maxWidth;
+                    return SizedBox(
+                      height: _focused ? 16 : 6,
+                      child: Stack(
+                        alignment: Alignment.centerLeft,
+                        clipBehavior: Clip.none,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: SizedBox(
+                              height: _focused ? 8.5 : 5.5,
+                              width: w,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  const ColoredBox(color: Color(0x34FFFFFF)),
+                                  FractionallySizedBox(
+                                    alignment: Alignment.centerLeft,
+                                    widthFactor: ratio,
+                                    child: const ColoredBox(color: Colors.white),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (_focused)
+                            Positioned(
+                              left: (w * ratio - 8).clamp(0.0, math.max(0.0, w - 16)),
+                              child: Container(
+                                width: 16,
+                                height: 16,
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Color(0x99FFFFFF),
+                                      blurRadius: 10,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 7),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    formatClockMs(posMs),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: _focused ? FontWeight.w800 : FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: _focused ? Colors.white : const Color(0xA6FFFFFF),
+                    ),
+                  ),
+                  if (_focused)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x30FFFFFF),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.chevron_left,
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            '左右快进 / 快退',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          SizedBox(width: 4),
+                          Icon(
+                            CupertinoIcons.chevron_right,
+                            size: 11,
+                            color: Colors.white,
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    AppleQualityBadge(
+                      label: widget.qualityLabel,
+                      onArtwork: true,
+                    ),
+                  Text(
+                    formatClockMs(durMs),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                      color: Color(0xA6FFFFFF),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -1335,67 +1734,85 @@ class _TvTopPillTabState extends State<_TvTopPillTab> {
     final bg = highlighted ? Colors.white : const Color(0x00000000);
     final fg = highlighted ? const Color(0xFF0D0F16) : const Color(0xC6FFFFFF);
 
-    return Focus(
-      focusNode: _focusNode,
-      autofocus: widget.autofocus,
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter ||
-                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
-                ev.logicalKey == LogicalKeyboardKey.space)) {
-          widget.onSelect();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onSelect();
+            return null;
+          },
+        ),
       },
-      child: GestureDetector(
-        onTap: () {
-          _focusNode.requestFocus();
-          widget.onSelect();
+      child: Focus(
+        focusNode: _focusNode,
+        autofocus: widget.autofocus,
+        onFocusChange: (f) => setState(() => _focused = f),
+        onKeyEvent: (_, ev) {
+          if (ev is KeyDownEvent &&
+              (ev.logicalKey == LogicalKeyboardKey.select ||
+                  ev.logicalKey == LogicalKeyboardKey.enter ||
+                  ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                  ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                  ev.logicalKey == LogicalKeyboardKey.space)) {
+            widget.onSelect();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
         },
-        child: AnimatedScale(
-          scale: _focused ? 1.06 : 1.0,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
+        child: GestureDetector(
+          onTap: () {
+            _focusNode.requestFocus();
+            widget.onSelect();
+          },
+          child: AnimatedScale(
+            scale: _focused ? 1.06 : 1.0,
             duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon, size: 15, color: fg),
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: (widget.selected || _focused)
-                        ? FontWeight.w800
-                        : FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-                if (widget.statusDot != null) ...[
-                  const SizedBox(width: 7),
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: widget.statusDot,
-                      shape: BoxShape.circle,
+            curve: Curves.easeOutCubic,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: _focused
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x66FFFFFF),
+                          blurRadius: 16,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(widget.icon, size: 15, color: fg),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: (widget.selected || _focused)
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: fg,
                     ),
                   ),
+                  if (widget.statusDot != null) ...[
+                    const SizedBox(width: 7),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: widget.statusDot,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -1424,78 +1841,96 @@ class _TvAccountPillState extends State<_TvAccountPill> {
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter ||
-                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
-                ev.logicalKey == LogicalKeyboardKey.space)) {
-          widget.onActivate();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onActivate();
+            return null;
+          },
+        ),
       },
-      child: GestureDetector(
-        onTap: widget.onActivate,
-        child: AnimatedScale(
-          scale: _focused ? 1.07 : 1.0,
-          duration: const Duration(milliseconds: 160),
-          child: Container(
-            height: 40,
-            padding: const EdgeInsets.fromLTRB(5, 0, 14, 0),
-            decoration: BoxDecoration(
-              color: _focused ? Colors.white : const Color(0x40121520),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: _focused ? Colors.white : const Color(0x30FFFFFF),
-                width: 0.9,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.avatarUrl.isNotEmpty)
-                  MeluneArtwork(
-                    url: widget.avatarUrl,
-                    size: 28,
-                    circular: true,
-                  )
-                else
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: const BoxDecoration(
-                      color: Color(0x336B96FF),
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      CupertinoIcons.person_fill,
-                      size: 14,
-                      color: _focused
-                          ? const Color(0xFF0E1016)
-                          : const Color(0xFF8FB4FF),
-                    ),
-                  ),
-                const SizedBox(width: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 96),
-                  child: Text(
-                    widget.nickname,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color:
-                          _focused ? const Color(0xFF0E1016) : Colors.white,
-                    ),
-                  ),
+      child: Focus(
+        onFocusChange: (f) => setState(() => _focused = f),
+        onKeyEvent: (_, ev) {
+          if (ev is KeyDownEvent &&
+              (ev.logicalKey == LogicalKeyboardKey.select ||
+                  ev.logicalKey == LogicalKeyboardKey.enter ||
+                  ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                  ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                  ev.logicalKey == LogicalKeyboardKey.space)) {
+            widget.onActivate();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          onTap: widget.onActivate,
+          child: AnimatedScale(
+            scale: _focused ? 1.07 : 1.0,
+            duration: const Duration(milliseconds: 160),
+            child: Container(
+              height: 40,
+              padding: const EdgeInsets.fromLTRB(5, 0, 14, 0),
+              decoration: BoxDecoration(
+                color: _focused ? Colors.white : const Color(0x40121520),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: _focused ? Colors.white : const Color(0x30FFFFFF),
+                  width: _focused ? 2.2 : 0.9,
                 ),
-              ],
+                boxShadow: _focused
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x66FFFFFF),
+                          blurRadius: 16,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.avatarUrl.isNotEmpty)
+                    MeluneArtwork(
+                      url: widget.avatarUrl,
+                      size: 28,
+                      circular: true,
+                    )
+                  else
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: const BoxDecoration(
+                        color: Color(0x336B96FF),
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        CupertinoIcons.person_fill,
+                        size: 14,
+                        color: _focused
+                            ? const Color(0xFF0E1016)
+                            : const Color(0xFF8FB4FF),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 96),
+                    child: Text(
+                      widget.nickname,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color:
+                            _focused ? const Color(0xFF0E1016) : Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1718,7 +2153,16 @@ class _TvPosterCardState extends State<_TvPosterCard> {
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onActivate();
+            return null;
+          },
+        ),
+      },
+      child: Focus(
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
@@ -1756,6 +2200,11 @@ class _TvPosterCardState extends State<_TvPosterCard> {
                       width: _focused ? 2.6 : 0.8,
                     ),
                     boxShadow: [
+                      if (_focused)
+                        const BoxShadow(
+                          color: Color(0x55FFFFFF),
+                          blurRadius: 20,
+                        ),
                       BoxShadow(
                         color: _focused
                             ? const Color(0xAA000000)
@@ -1832,6 +2281,7 @@ class _TvPosterCardState extends State<_TvPosterCard> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1861,55 +2311,63 @@ class _TvControlOrbState extends State<_TvControlOrb> {
   @override
   Widget build(BuildContext context) {
     final dim = widget.size ?? (widget.primary ? 62.0 : 48.0);
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter ||
-                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
-                ev.logicalKey == LogicalKeyboardKey.space)) {
-          widget.onActivate();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onActivate();
+            return null;
+          },
+        ),
       },
-      child: GestureDetector(
-        onTap: widget.onActivate,
-        child: AnimatedScale(
-          scale: _focused ? 1.14 : 1.0,
-          duration: const Duration(milliseconds: 150),
-          child: Container(
-            width: dim,
-            height: dim,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: widget.primary || _focused
-                  ? Colors.white
-                  : const Color(0x2BFFFFFF),
-              border: Border.all(
-                color: _focused
-                    ? const Color(0xFF7FA6FF)
-                    : const Color(0x38FFFFFF),
-                width: _focused ? 2.4 : 1.0,
+      child: Focus(
+        onFocusChange: (f) => setState(() => _focused = f),
+        onKeyEvent: (_, ev) {
+          if (ev is KeyDownEvent &&
+              (ev.logicalKey == LogicalKeyboardKey.select ||
+                  ev.logicalKey == LogicalKeyboardKey.enter ||
+                  ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                  ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                  ev.logicalKey == LogicalKeyboardKey.space)) {
+            widget.onActivate();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          onTap: widget.onActivate,
+          child: AnimatedScale(
+            scale: _focused ? 1.14 : 1.0,
+            duration: const Duration(milliseconds: 150),
+            child: Container(
+              width: dim,
+              height: dim,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: widget.primary || _focused
+                    ? Colors.white
+                    : const Color(0x2BFFFFFF),
+                border: Border.all(
+                  color: _focused ? Colors.white : const Color(0x38FFFFFF),
+                  width: _focused ? 2.4 : 1.0,
+                ),
+                boxShadow: _focused
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x77FFFFFF),
+                          blurRadius: 20,
+                        ),
+                      ]
+                    : null,
               ),
-              boxShadow: _focused
-                  ? const [
-                      BoxShadow(
-                        color: Color(0x667FA6FF),
-                        blurRadius: 18,
-                      ),
-                    ]
-                  : null,
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              widget.icon,
-              size: widget.primary ? 28 : dim * 0.44,
-              color: widget.primary || _focused
-                  ? const Color(0xFF0E1016)
-                  : (widget.iconColor ?? Colors.white),
+              alignment: Alignment.center,
+              child: Icon(
+                widget.icon,
+                size: widget.primary ? 28 : dim * 0.44,
+                color: widget.primary || _focused
+                    ? const Color(0xFF0E1016)
+                    : (widget.iconColor ?? Colors.white),
+              ),
             ),
           ),
         ),
@@ -1941,57 +2399,75 @@ class _TvChipButtonState extends State<_TvChipButton> {
   @override
   Widget build(BuildContext context) {
     final highlighted = _focused || widget.primary;
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter ||
-                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
-                ev.logicalKey == LogicalKeyboardKey.space)) {
-          widget.onActivate();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onActivate();
+            return null;
+          },
+        ),
       },
-      child: GestureDetector(
-        onTap: widget.onActivate,
-        child: AnimatedScale(
-          scale: _focused ? 1.07 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-            decoration: BoxDecoration(
-              color: highlighted ? Colors.white : const Color(0x28FFFFFF),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: _focused
-                    ? const Color(0xFF7FA6FF)
-                    : const Color(0x34FFFFFF),
-                width: _focused ? 2.2 : 0.9,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.icon != null) ...[
-                  Icon(
-                    widget.icon,
-                    size: 15,
-                    color: highlighted ? const Color(0xFF0E1016) : Colors.white,
-                  ),
-                  const SizedBox(width: 7),
-                ],
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: highlighted ? const Color(0xFF0E1016) : Colors.white,
-                  ),
+      child: Focus(
+        onFocusChange: (f) => setState(() => _focused = f),
+        onKeyEvent: (_, ev) {
+          if (ev is KeyDownEvent &&
+              (ev.logicalKey == LogicalKeyboardKey.select ||
+                  ev.logicalKey == LogicalKeyboardKey.enter ||
+                  ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                  ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                  ev.logicalKey == LogicalKeyboardKey.space)) {
+            widget.onActivate();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          onTap: widget.onActivate,
+          child: AnimatedScale(
+            scale: _focused ? 1.07 : 1.0,
+            duration: const Duration(milliseconds: 140),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              decoration: BoxDecoration(
+                color: highlighted ? Colors.white : const Color(0x28FFFFFF),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: _focused ? Colors.white : const Color(0x34FFFFFF),
+                  width: _focused ? 2.2 : 0.9,
                 ),
-              ],
+                boxShadow: _focused
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x66FFFFFF),
+                          blurRadius: 16,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.icon != null) ...[
+                    Icon(
+                      widget.icon,
+                      size: 15,
+                      color:
+                          highlighted ? const Color(0xFF0E1016) : Colors.white,
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+                  Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color:
+                          highlighted ? const Color(0xFF0E1016) : Colors.white,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -2022,103 +2498,119 @@ class _TvTrackCardState extends State<_TvTrackCard> {
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      onFocusChange: (f) => setState(() => _focused = f),
-      onKeyEvent: (_, ev) {
-        if (ev is KeyDownEvent &&
-            (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter ||
-                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
-                ev.logicalKey == LogicalKeyboardKey.space)) {
-          widget.onActivate();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onActivate();
+            return null;
+          },
+        ),
       },
-      child: GestureDetector(
-        onTap: widget.onActivate,
-        child: AnimatedScale(
-          scale: _focused ? 1.03 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          child: AnimatedContainer(
+      child: Focus(
+        onFocusChange: (f) => setState(() => _focused = f),
+        onKeyEvent: (_, ev) {
+          if (ev is KeyDownEvent &&
+              (ev.logicalKey == LogicalKeyboardKey.select ||
+                  ev.logicalKey == LogicalKeyboardKey.enter ||
+                  ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                  ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                  ev.logicalKey == LogicalKeyboardKey.space)) {
+            widget.onActivate();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          onTap: widget.onActivate,
+          child: AnimatedScale(
+            scale: _focused ? 1.04 : 1.0,
             duration: const Duration(milliseconds: 140),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: _focused
-                  ? Colors.white
-                  : (widget.playing
-                      ? const Color(0x30FFFFFF)
-                      : const Color(0x1CFFFFFF)),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
                 color: _focused
-                    ? const Color(0xFF7FA6FF)
-                    : const Color(0x22FFFFFF),
-                width: _focused ? 2.4 : 0.9,
+                    ? Colors.white
+                    : (widget.playing
+                        ? const Color(0x30FFFFFF)
+                        : const Color(0x1CFFFFFF)),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: _focused ? Colors.white : const Color(0x22FFFFFF),
+                  width: _focused ? 2.4 : 0.9,
+                ),
+                boxShadow: _focused
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x66FFFFFF),
+                          blurRadius: 18,
+                        ),
+                      ]
+                    : null,
               ),
-            ),
-            child: Row(
-              children: [
-                if (widget.index != null)
-                  SizedBox(
-                    width: 28,
-                    child: Text(
-                      '${widget.index}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                        color: _focused
-                            ? const Color(0xFF64748B)
-                            : const Color(0x88FFFFFF),
+              child: Row(
+                children: [
+                  if (widget.index != null)
+                    SizedBox(
+                      width: 28,
+                      child: Text(
+                        '${widget.index}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                          color: _focused
+                              ? const Color(0xFF64748B)
+                              : const Color(0x88FFFFFF),
+                        ),
                       ),
                     ),
-                  ),
-                MeluneArtwork(url: widget.song.coverUrl, size: 50, radius: 10),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.song.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: _focused
-                              ? const Color(0xFF0E1016)
-                              : Colors.white,
+                  MeluneArtwork(url: widget.song.coverUrl, size: 50, radius: 10),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.song.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: _focused
+                                ? const Color(0xFF0E1016)
+                                : Colors.white,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        widget.song.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: _focused
-                              ? const Color(0xFF475569)
-                              : const Color(0xA6FFFFFF),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.song.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: _focused
+                                ? const Color(0xFF475569)
+                                : const Color(0xA6FFFFFF),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Icon(
-                  widget.playing
-                      ? CupertinoIcons.waveform
-                      : CupertinoIcons.play_fill,
-                  size: 18,
-                  color: _focused
-                      ? const Color(0xFF0E1016)
-                      : const Color(0xCCFFFFFF),
-                ),
-              ],
+                  Icon(
+                    widget.playing
+                        ? CupertinoIcons.waveform
+                        : CupertinoIcons.play_fill,
+                    size: 18,
+                    color: _focused
+                        ? const Color(0xFF0E1016)
+                        : const Color(0xCCFFFFFF),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

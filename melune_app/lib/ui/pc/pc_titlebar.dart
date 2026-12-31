@@ -230,8 +230,8 @@ class _PcTitlebarState extends State<PcTitlebar> {
 
               // RIGHT: MiniMode + Theme Toggle + Account Glass Capsule + Win32 Window Controls
               _TitlebarIconButton(
-                icon: CupertinoIcons.rectangle_compress_vertical,
-                tooltip: '紧凑迷你播放小窗',
+                icon: CupertinoIcons.macwindow,
+                tooltip: '迷你悬浮播放窗',
                 onTap: () => unawaited(bridge.setMiniMode(true)),
               ),
               const SizedBox(width: 2),

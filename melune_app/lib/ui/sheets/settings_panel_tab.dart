@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/config/edition_config.dart';
@@ -21,7 +22,7 @@ import 'package:melune_v3/ui/sheets/melune_connect_sheet.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _kAppVersionDisplay = '3.0.0-beta.8';
+const _kAppVersionDisplay = OtaUpdateService.currentVersion;
 const _kQqChatGroup = '1136216873';
 const _kQqNoticeGroup = '1140527028';
 const _kGithubRepoUrl = 'https://github.com/HaydenXue/puretone';
@@ -699,15 +700,16 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
           value: app.desktopAmbientTint,
           onChanged: app.setDesktopAmbientTint,
         ),
-        const AppleHairline(indent: 14),
-
-        // 3D Gravity Parallax Toggle
-        _SwitchRow(
-          title: '3D 重力感应景深视差',
-          subtitle: '封面与横屏舞台随手持倾角柔和浮动（静止零耗电）',
-          value: app.gravity3dParallax,
-          onChanged: app.setGravity3dParallax,
-        ),
+        // 3D Gravity Parallax Toggle (mobile/tablet sensors only — hidden on Desktop PC #156)
+        if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+          const AppleHairline(indent: 14),
+          _SwitchRow(
+            title: '3D 重力感应景深视差',
+            subtitle: '封面与横屏舞台随手持倾角柔和浮动（静止零耗电）',
+            value: app.gravity3dParallax,
+            onChanged: app.setGravity3dParallax,
+          ),
+        ],
         const AppleHairline(indent: 14),
 
         // Built-in Apple iTunes 1400px Master Artwork Auto-Enrichment
@@ -726,15 +728,16 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
           value: app.lowEndGpuGuard,
           onChanged: app.setLowEndGpuGuard,
         ),
-        const AppleHairline(indent: 14),
-
-        // Haptic Feedback Toggle
-        _SwitchRow(
-          title: '细腻触感反馈（Haptics）',
-          subtitle: '导航切换、长按、滑块与播控微震动反馈',
-          value: app.hapticsEnabled,
-          onChanged: app.setHapticsEnabled,
-        ),
+        if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+          const AppleHairline(indent: 14),
+          // Haptic Feedback Toggle (mobile only — hidden on Desktop PC #156)
+          _SwitchRow(
+            title: '细腻触感反馈（Haptics）',
+            subtitle: '导航切换、长按、滑块与播控微震动反馈',
+            value: app.hapticsEnabled,
+            onChanged: app.setHapticsEnabled,
+          ),
+        ],
       ],
     );
   }
@@ -859,26 +862,28 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
                       (AudioQuality.hiRes, 'Hi-Res'),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  Text(
-                    '移动数据流量音质',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: ApplePalette.label(context),
+                  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      '移动数据流量音质',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: ApplePalette.label(context),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  AppleGlassSegmentBar<String>(
-                    value: app.cellularQualityMode,
-                    onChanged: app.setCellularQualityMode,
-                    segments: const [
-                      ('same', '同 Wi-Fi'),
-                      ('128', '省流 128k'),
-                      ('320', '高品 320k'),
-                      ('flac', '无损'),
-                    ],
-                  ),
+                    const SizedBox(height: 8),
+                    AppleGlassSegmentBar<String>(
+                      value: app.cellularQualityMode,
+                      onChanged: app.setCellularQualityMode,
+                      segments: const [
+                        ('same', '同 Wi-Fi'),
+                        ('128', '省流 128k'),
+                        ('320', '高品 320k'),
+                        ('flac', '无损'),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -886,18 +891,20 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
         ),
         const SizedBox(height: 12),
 
-        // USB DAC, Seamless/Crossfade, Resume Fade-In, Loudness & Gain, Focus
+        // USB DAC (Android only — hidden on Desktop PC #156), Seamless/Crossfade, Resume Fade-In, Loudness & Gain, Focus
         _SettingsCard(
           children: [
-            _SwitchRow(
-              title: 'USB DAC 独占 / Bit-Perfect 源码直出',
-              subtitle: dacActive
-                  ? '直出已激活 · ${dacDevice.isNotEmpty ? dacDevice : 'USB DAC'}${dacRate > 0 ? ' · ${(dacRate / 1000).toStringAsFixed(1)}kHz' : ''}'
-                  : 'Android 14+ 绕过系统重采样与混音器，直通外置解码耳放',
-              value: app.exclusiveAudioMode,
-              onChanged: app.setExclusiveAudioMode,
-            ),
-            const AppleHairline(indent: 14),
+            if (!kIsWeb && Platform.isAndroid) ...[
+              _SwitchRow(
+                title: 'USB DAC 独占 / Bit-Perfect 源码直出',
+                subtitle: dacActive
+                    ? '直出已激活 · ${dacDevice.isNotEmpty ? dacDevice : 'USB DAC'}${dacRate > 0 ? ' · ${(dacRate / 1000).toStringAsFixed(1)}kHz' : ''}'
+                    : 'Android 14+ 绕过系统重采样与混音器，直通外置解码耳放',
+                value: app.exclusiveAudioMode,
+                onChanged: app.setExclusiveAudioMode,
+              ),
+              const AppleHairline(indent: 14),
+            ],
             Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -1497,107 +1504,108 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
         ),
         const SizedBox(height: 12),
 
-        // External Lyrics (Lockscreen / Live Island / Car Bluetooth) & Desktop Floating Lyrics
-        _SettingsCard(
-          children: [
-            _SwitchRow(
-              title: '锁屏 / 灵动岛 / 状态栏实时歌词',
-              subtitle: '通过系统媒体会话向锁屏与胶囊推送逐句实时歌词',
-              value: app.showLockScreenLyrics,
-              onChanged: (v) => app.setExternalLyricsOptions(lockScreen: v),
-            ),
-            if (app.showLockScreenLyrics) ...[
+        // External Lyrics (Lockscreen / Live Island / Car Bluetooth) & Desktop Floating Lyrics — Android only (#156)
+        if (!kIsWeb && Platform.isAndroid) ...[
+          _SettingsCard(
+            children: [
+              _SwitchRow(
+                title: '锁屏 / 灵动岛 / 状态栏实时歌词',
+                subtitle: '通过系统媒体会话向锁屏与胶囊推送逐句实时歌词',
+                value: app.showLockScreenLyrics,
+                onChanged: (v) => app.setExternalLyricsOptions(lockScreen: v),
+              ),
+              if (app.showLockScreenLyrics) ...[
+                const AppleHairline(indent: 14),
+                _SwitchRow(
+                  title: '灵动岛大字优先显示歌词',
+                  subtitle: '开启后主行滚歌词、副行显示「歌名 · 歌手」',
+                  value: app.liveLyricPreferTitle,
+                  onChanged: (v) => app.setExternalLyricsOptions(liveLyricPreferTitleVal: v),
+                ),
+              ],
               const AppleHairline(indent: 14),
               _SwitchRow(
-                title: '灵动岛大字优先显示歌词',
-                subtitle: '开启后主行滚歌词、副行显示「歌名 · 歌手」',
-                value: app.liveLyricPreferTitle,
-                onChanged: (v) => app.setExternalLyricsOptions(liveLyricPreferTitleVal: v),
+                title: '车载蓝牙歌词（AVRCP）',
+                subtitle: '连接车载蓝牙音频时同步推送歌词至中控屏与仪表盘',
+                value: app.bluetoothCarLyrics,
+                onChanged: (v) => app.setExternalLyricsOptions(bluetoothCar: v),
               ),
-            ],
-            const AppleHairline(indent: 14),
-            _SwitchRow(
-              title: '车载蓝牙歌词（AVRCP）',
-              subtitle: '连接车载蓝牙音频时同步推送歌词至中控屏与仪表盘',
-              value: app.bluetoothCarLyrics,
-              onChanged: (v) => app.setExternalLyricsOptions(bluetoothCar: v),
-            ),
-            const AppleHairline(indent: 14),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '原生桌面悬浮歌词',
-                              style: TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                color: ApplePalette.label(context),
-                              ),
-                            ),
-                            Text(
-                              _permOverlay ? '退至桌面自动浮现，支持锁位与双语显示' : '需授予系统悬浮窗权限',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: ApplePalette.secondaryLabel(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Switch(
-                        value: app.desktopLyricsEnabled,
-                        onChanged: (v) async {
-                          await app.updateDesktopLyrics(enabled: v);
-                          await _refreshSystemStats();
-                        },
-                      ),
-                    ],
-                  ),
-                  if (app.desktopLyricsEnabled) ...[
-                    const SizedBox(height: 12),
-                    const AppleHairline(),
-                    const SizedBox(height: 10),
+              const AppleHairline(indent: 14),
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Row(
                       children: [
                         Expanded(
-                          child: AppleGlassPillButton(
-                            icon: CupertinoIcons.eye_fill,
-                            label: '预览 3.5 秒',
-                            accentFill: true,
-                            height: 33,
-                            fontSize: 12,
-                            onTap: () => MeluneNativeSystem.instance.previewDesktopLyrics(3500),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '原生桌面悬浮歌词',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: ApplePalette.label(context),
+                                ),
+                              ),
+                              Text(
+                                _permOverlay ? '退至桌面自动浮现，支持锁位与双语显示' : '需授予系统悬浮窗权限',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: ApplePalette.secondaryLabel(context),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: AppleGlassPillButton(
-                            icon: CupertinoIcons.lock_open_fill,
-                            label: '解锁拖动位置',
-                            height: 33,
-                            fontSize: 12,
-                            onTap: () async {
-                              await MeluneNativeSystem.instance.unlockDesktopLyrics();
-                              app.showToast('桌面歌词已解锁，可自由拖拽');
-                            },
-                          ),
+                        Switch(
+                          value: app.desktopLyricsEnabled,
+                          onChanged: (v) async {
+                            await app.updateDesktopLyrics(enabled: v);
+                            await _refreshSystemStats();
+                          },
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    _SwitchRow(
-                      title: '悬浮双行 / 显示翻译',
-                      value: app.desktopLyricsDualLine,
-                      compact: true,
-                      onChanged: (v) => app.updateDesktopLyrics(dualLine: v),
+                    if (app.desktopLyricsEnabled) ...[
+                      const SizedBox(height: 12),
+                      const AppleHairline(),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: AppleGlassPillButton(
+                              icon: CupertinoIcons.eye_fill,
+                              label: '预览 3.5 秒',
+                              accentFill: true,
+                              height: 33,
+                              fontSize: 12,
+                              onTap: () => MeluneNativeSystem.instance.previewDesktopLyrics(3500),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: AppleGlassPillButton(
+                              icon: CupertinoIcons.lock_open_fill,
+                              label: '解锁拖动位置',
+                              height: 33,
+                              fontSize: 12,
+                              onTap: () async {
+                                await MeluneNativeSystem.instance.unlockDesktopLyrics();
+                                app.showToast('桌面歌词已解锁，可自由拖拽');
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      _SwitchRow(
+                        title: '悬浮双行 / 显示翻译',
+                        value: app.desktopLyricsDualLine,
+                        compact: true,
+                        onChanged: (v) => app.updateDesktopLyrics(dualLine: v),
                     ),
                     const SizedBox(height: 8),
                     AppleGlassSegmentBar<String>(
@@ -1669,6 +1677,7 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
             ),
           ],
         ),
+        ],
       ],
     );
   }
@@ -1828,7 +1837,9 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!MeluneEditionConfig.isFixedEdition) ...[
+                  if (!MeluneEditionConfig.isFixedEdition &&
+                      !kIsWeb &&
+                      (Platform.isAndroid || Platform.isIOS)) ...[
                     Text(
                       '屏幕方向锁定',
                       style: TextStyle(
@@ -1883,81 +1894,83 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
         ),
         const SizedBox(height: 12),
 
-        // Background Keep-Alive Health Check
-        _SettingsCard(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 13, 14, 6),
-              child: Row(
-                children: [
-                  Text(
-                    '系统后台保活体检',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: ApplePalette.label(context),
-                    ),
-                  ),
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                    decoration: BoxDecoration(
-                      color: (_permNotif && _permBattery)
-                          ? const Color(0x1E34C759)
-                          : const Color(0x22FF9F0A),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      (_permNotif && _permBattery) ? '保活就绪' : '待完善',
+        // Background Keep-Alive Health Check (Android only — hidden on Desktop PC #156)
+        if (!kIsWeb && Platform.isAndroid) ...[
+          _SettingsCard(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 13, 14, 6),
+                child: Row(
+                  children: [
+                    Text(
+                      '系统后台保活体检',
                       style: TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w700,
-                        color: (_permNotif && _permBattery)
-                            ? const Color(0xFF34C759)
-                            : const Color(0xFFFF9F0A),
+                        color: ApplePalette.label(context),
                       ),
                     ),
-                  ),
-                ],
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: (_permNotif && _permBattery)
+                            ? const Color(0x1E34C759)
+                            : const Color(0x22FF9F0A),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        (_permNotif && _permBattery) ? '保活就绪' : '待完善',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: (_permNotif && _permBattery)
+                              ? const Color(0xFF34C759)
+                              : const Color(0xFFFF9F0A),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            _KeepAliveRow(
-              title: '通知栏与锁屏播控权限',
-              ok: _permNotif,
-              onTap: () async {
-                final ok = await MeluneNativeSystem.instance.requestNotificationPermission();
-                if (!ok) await MeluneNativeSystem.instance.openNotificationSettings();
-                await _refreshSystemStats();
-              },
-            ),
-            const AppleHairline(indent: 14),
-            _KeepAliveRow(
-              title: '忽略电池优化（防息屏断播）',
-              ok: _permBattery,
-              onTap: () async {
-                await MeluneNativeSystem.instance.openBatteryOptimizationSettings();
-                await _refreshSystemStats();
-              },
-            ),
-            const AppleHairline(indent: 14),
-            _KeepAliveRow(
-              title: '桌面悬浮歌词权限',
-              ok: _permOverlay,
-              onTap: () async {
-                await MeluneNativeSystem.instance.openOverlayPermissionSettings();
-                await _refreshSystemStats();
-              },
-            ),
-            const AppleHairline(indent: 14),
-            _KeepAliveRow(
-              title: '厂商后台自启与防杀白名单',
-              ok: true,
-              actionLabel: '前往设置',
-              onTap: () => MeluneNativeSystem.instance.openOemBackgroundSettings(),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
+              _KeepAliveRow(
+                title: '通知栏与锁屏播控权限',
+                ok: _permNotif,
+                onTap: () async {
+                  final ok = await MeluneNativeSystem.instance.requestNotificationPermission();
+                  if (!ok) await MeluneNativeSystem.instance.openNotificationSettings();
+                  await _refreshSystemStats();
+                },
+              ),
+              const AppleHairline(indent: 14),
+              _KeepAliveRow(
+                title: '忽略电池优化（防息屏断播）',
+                ok: _permBattery,
+                onTap: () async {
+                  await MeluneNativeSystem.instance.openBatteryOptimizationSettings();
+                  await _refreshSystemStats();
+                },
+              ),
+              const AppleHairline(indent: 14),
+              _KeepAliveRow(
+                title: '桌面悬浮歌词权限',
+                ok: _permOverlay,
+                onTap: () async {
+                  await MeluneNativeSystem.instance.openOverlayPermissionSettings();
+                  await _refreshSystemStats();
+                },
+              ),
+              const AppleHairline(indent: 14),
+              _KeepAliveRow(
+                title: '厂商后台自启与防杀白名单',
+                ok: true,
+                actionLabel: '前往设置',
+                onTap: () => MeluneNativeSystem.instance.openOemBackgroundSettings(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
 
         // WebDAV Cloud Sync + Local Token-Free JSON Backup
         _SettingsCard(

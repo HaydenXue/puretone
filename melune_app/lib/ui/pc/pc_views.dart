@@ -120,7 +120,7 @@ class _PcFramedWorkbench extends StatelessWidget {
         Expanded(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1160),
+              constraints: const BoxConstraints(maxWidth: 1480),
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 92),
                 child: child,
@@ -313,6 +313,36 @@ class PcHomeView extends StatelessWidget {
             ),
           ],
         ),
+
+        // Quick-Play 2x3 "最近常听" Compact Tiles (Apple Music / Flagship Desktop craft!)
+        if (app.recentPlays.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          _PcSectionHeader(
+            title: '最近常听',
+            actionLabel: '全部记录',
+            onAction: () => pc.goTo(PcRouteKind.recent),
+          ),
+          const SizedBox(height: 10),
+          GridView.builder(
+            key: const ValueKey('pc_home_recent_grid'),
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 340,
+              mainAxisExtent: 58,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 8,
+            ),
+            itemCount: app.recentPlays.length.clamp(0, 6),
+            itemBuilder: (context, idx) {
+              final s = app.recentPlays[idx];
+              return _PcCompactSongTile(
+                song: s,
+                onTap: () => app.playQueue(app.recentPlays, idx),
+              );
+            },
+          ),
+        ],
 
         // Shelf 1: New Songs Compact 2-Column Editorial Grid
         if (feedSongs.isNotEmpty) ...[
@@ -1662,29 +1692,45 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
   @override
   Widget build(BuildContext context) {
     final accent = ApplePalette.accent(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(26, 22, 26, 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(widget.circularCover ? 80 : 16),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF000000).withValues(alpha: 0.25),
-                  blurRadius: 24,
-                  offset: const Offset(0, 10),
+    final dark = ApplePalette.isDark(context);
+    return Stack(
+      children: [
+        if (widget.coverUrl.isNotEmpty)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      accent.withValues(alpha: dark ? 0.20 : 0.12),
+                      accent.withValues(alpha: dark ? 0.06 : 0.03),
+                      const Color(0x00000000),
+                    ],
+                  ),
                 ),
-              ],
-            ),
-            child: MeluneArtwork(
-              url: widget.coverUrl,
-              size: 148,
-              radius: 16,
-              circular: widget.circularCover,
+              ),
             ),
           ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(26, 22, 26, 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius:
+                      BorderRadius.circular(widget.circularCover ? 80 : 18),
+                  boxShadow: AppleSurfaceTokens.elevatedShadows(context),
+                ),
+                child: MeluneArtwork(
+                  url: widget.coverUrl,
+                  size: 152,
+                  radius: 18,
+                  circular: widget.circularCover,
+                ),
+              ),
           const SizedBox(width: 22),
           Expanded(
             child: Column(
@@ -1799,6 +1845,8 @@ class _PcSplitHeroHeaderState extends State<_PcSplitHeroHeader> {
           ),
         ],
       ),
+    ),
+      ],
     );
   }
 }

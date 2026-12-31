@@ -289,10 +289,15 @@ class MeluneArtwork extends StatelessWidget {
     if (trimmed.isEmpty) return fallback();
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final decodePx = (size.isFinite && size > 0 ? size * dpr : 256.0)
+    final isDesktop =
+        Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+    final decodeScale = isDesktop ? (dpr * 1.5).clamp(1.5, 3.0) : dpr;
+    final decodePx = (size.isFinite && size > 0 ? size * decodeScale : 256.0)
         .round()
-        .clamp(96, 1024);
-    final fq = size <= 72 ? FilterQuality.low : FilterQuality.medium;
+        .clamp(128, 1024);
+    final fq = isDesktop
+        ? FilterQuality.high
+        : (size <= 64 ? FilterQuality.medium : FilterQuality.high);
 
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return ClipRRect(
@@ -404,6 +409,113 @@ class MeluneArtwork extends StatelessWidget {
   }
 }
 
+/// Unified 5-Platform Apple Music Lossless Quality & Source Micro-Badge:
+/// - `Hi-Res`: champagne gold luminous border (`#F5D08A`)
+/// - `FLAC / 无损`: ice-crystal sapphire border (`#7CC4FF`)
+/// - `320K`: frosted silver rim
+/// - In dense lists (`compact: true`), suppresses low-value `128K` clutter so lists stay crisp!
+class AppleQualityBadge extends StatelessWidget {
+  const AppleQualityBadge({
+    super.key,
+    required this.label,
+    this.compact = false,
+    this.onArtwork = false,
+  });
+
+  factory AppleQualityBadge.fromSong(
+    Song song, {
+    Key? key,
+    bool compact = false,
+    bool onArtwork = false,
+  }) {
+    final text = song.isLiveStream
+        ? 'LIVE'
+        : song.isLocal
+            ? ((song.fileFormat ?? '').isNotEmpty
+                ? song.fileFormat!.toUpperCase()
+                : '本地')
+            : song.isCloud
+                ? '云盘'
+                : song.bestQualityBadge;
+    return AppleQualityBadge(
+      key: key,
+      label: text,
+      compact: compact,
+      onArtwork: onArtwork,
+    );
+  }
+
+  final String label;
+  final bool compact;
+  final bool onArtwork;
+
+  @override
+  Widget build(BuildContext context) {
+    final upper = label.trim().toUpperCase();
+    if (upper.isEmpty) return const SizedBox.shrink();
+    if (compact && (upper == '128K' || upper == '128' || upper == 'MP3')) {
+      return const SizedBox.shrink();
+    }
+    final dark = onArtwork || ApplePalette.isDark(context);
+    final isHiRes = upper.contains('HI-RES') ||
+        upper == 'HIRES' ||
+        upper == 'DSD' ||
+        upper == 'WAV' ||
+        upper == '母带';
+    final isLossless =
+        upper.contains('FLAC') || upper.contains('无损') || upper == 'ALAC' || upper == 'SQ';
+    final is320 = upper.contains('320') || upper == 'HQ';
+    final isLive = upper == 'LIVE';
+
+    final Color fg;
+    final Color bg;
+    final Color border;
+    if (isHiRes) {
+      fg = dark ? const Color(0xFFF6D693) : const Color(0xFF9C6912);
+      bg = dark ? const Color(0x28F6D693) : const Color(0x1EE5A82E);
+      border = dark ? const Color(0x5CF6D693) : const Color(0x5CE5A82E);
+    } else if (isLossless) {
+      fg = dark ? const Color(0xFF8CD0FF) : const Color(0xFF1D5BC6);
+      bg = dark ? const Color(0x247CC4FF) : const Color(0x183456BE);
+      border = dark ? const Color(0x527CC4FF) : const Color(0x463456BE);
+    } else if (isLive) {
+      fg = const Color(0xFFFF4D6D);
+      bg = const Color(0x24FF4D6D);
+      border = const Color(0x55FF4D6D);
+    } else if (is320) {
+      fg = dark ? const Color(0xFFD2D8E6) : const Color(0xFF4A5060);
+      bg = dark ? const Color(0x1CFFFFFF) : const Color(0x120B0D14);
+      border = dark ? const Color(0x32FFFFFF) : const Color(0x240B0D14);
+    } else {
+      fg = onArtwork ? const Color(0xCCFFFFFF) : ApplePalette.secondaryLabel(context);
+      bg = onArtwork ? const Color(0x20FFFFFF) : ApplePalette.subtleFill(context);
+      border = onArtwork ? const Color(0x2EFFFFFF) : AppleSurfaceTokens.softBorder(context);
+    }
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 5 : 7,
+        vertical: compact ? 1.5 : 2.5,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(compact ? 4.5 : 6),
+        border: Border.all(color: border, width: 0.75),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: compact ? 9.0 : 10.5,
+          height: 1.05,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.15,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
 /// Pure Apple Music inset track row (borderless artwork, subtle badge, hairline divider).
 class MeluneTrackRow extends StatelessWidget {
   const MeluneTrackRow({
@@ -493,26 +605,7 @@ class MeluneTrackRow extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4.5,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: ApplePalette.subtleFill(context),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              song.isLocal
-                                  ? '本地'
-                                  : (song.isCloud ? '云盘' : song.bestQualityBadge),
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                                color: ApplePalette.secondaryLabel(context),
-                              ),
-                            ),
-                          ),
+                          AppleQualityBadge.fromSong(song, compact: true),
                         ],
                       ),
                       const SizedBox(height: 2.5),

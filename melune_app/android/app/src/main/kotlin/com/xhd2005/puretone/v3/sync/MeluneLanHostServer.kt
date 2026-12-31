@@ -145,17 +145,23 @@ class MeluneLanHostServer(
         val sw = cfg.smallestScreenWidthDp
         val uiModeType = cfg.uiMode and Configuration.UI_MODE_TYPE_MASK
         val pm = appContext.packageManager
-        val isTv = BuildConfig.MELUNE_EDITION == "tv" ||
-            uiModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-            runCatching { pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }.getOrDefault(false) ||
-            @Suppress("DEPRECATION")
-            runCatching { pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION) }.getOrDefault(false)
-        val isCar = !isTv && (
-            BuildConfig.MELUNE_EDITION == "car" ||
-                uiModeType == Configuration.UI_MODE_TYPE_CAR ||
-                runCatching { pm.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE) }.getOrDefault(false)
-            )
-        platform = detectAndroidPlatform(sw, isTv = isTv, isCar = isCar)
+        val edition = BuildConfig.MELUNE_EDITION
+        platform = when (edition) {
+            "tv" -> "android-tv"
+            "car" -> "android-car"
+            "mobile" -> detectAndroidPlatform(sw, isTv = false, isCar = false, edition = edition)
+            else -> {
+                val isTv = uiModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+                    runCatching { pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }.getOrDefault(false) ||
+                    @Suppress("DEPRECATION")
+                    runCatching { pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION) }.getOrDefault(false)
+                val isCar = !isTv && (
+                    uiModeType == Configuration.UI_MODE_TYPE_CAR ||
+                        runCatching { pm.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE) }.getOrDefault(false)
+                    )
+                detectAndroidPlatform(sw, isTv = isTv, isCar = isCar, edition = edition)
+            }
+        }
         val savedId = prefs.getString("device_id", null)?.trim().orEmpty()
         deviceId = if (savedId.isNotEmpty()) {
             savedId
@@ -171,7 +177,17 @@ class MeluneLanHostServer(
             generated
         }
         val defaultName = buildDefaultDeviceName(platform)
-        deviceName = prefs.getString("device_name", null)?.trim()?.ifEmpty { defaultName } ?: defaultName
+        val hasCustomName = prefs.getBoolean(PREF_DEVICE_NAME_CUSTOM, false)
+        val savedName = if (hasCustomName) prefs.getString("device_name", null)?.trim().orEmpty() else ""
+        deviceName = if (savedName.isNotEmpty()) {
+            savedName
+        } else {
+            prefs.edit()
+                .putString("device_name", defaultName)
+                .putBoolean(PREF_DEVICE_NAME_CUSTOM, false)
+                .apply()
+            defaultName
+        }
         val savedPin = prefs.getString("pin", null)?.trim().orEmpty()
         pin = if (savedPin.length == 6) {
             savedPin
@@ -307,46 +323,72 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
         accountSecret = secret.trim()
     }
 
-    fun setDeviceName(name: String): JSONObject {
-        val clean = name.trim()
-        if (clean.isNotEmpty()) {
+    fun setCustomDeviceName(rawName: String): String {
+        val clean = rawName.trim().take(24).trim()
+        if (clean.isEmpty()) {
+            val restored = buildDefaultDeviceName(platform)
+            deviceName = restored
+            prefs.edit()
+                .putString("device_name", restored)
+                .putBoolean(PREF_DEVICE_NAME_CUSTOM, false)
+                .apply()
+        } else {
             deviceName = clean
-            prefs.edit().putString("device_name", clean).apply()
+            prefs.edit()
+                .putString("device_name", clean)
+                .putBoolean(PREF_DEVICE_NAME_CUSTOM, true)
+                .apply()
         }
+        emitEvent("hostChanged", getInfoJson())
+        return deviceName
+    }
+
+    fun setDeviceName(name: String): JSONObject {
+        setCustomDeviceName(name)
         return getInfoJson()
     }
 
     fun rotatePin(): JSONObject {
         pin = generatePin()
         authorizedTokens.clear()
+        reversePins.clear()
+        clientPlaybackHints.clear()
         prefs.edit().putString("pin", pin).apply()
         persistTokens()
+        emitEvent("clientsChanged", getInfoJson())
         return getInfoJson()
     }
 
-    fun disconnectClient(targetDeviceId: String): JSONObject {
+    fun disconnectClient(targetDeviceId: String): Boolean {
         val clean = targetDeviceId.trim()
-        if (clean.isNotEmpty()) {
-            var removed: PeerClient? = null
-            for ((k, v) in authorizedTokens.entries.toList()) {
-                if (v.deviceId == clean) {
-                    authorizedTokens.remove(k)
-                    removed = v
-                }
-            }
-            if (removed != null) {
-                persistTokens()
-                emitEvent(
-                    "peer-disconnected",
-                    JSONObject().apply {
-                        put("deviceId", removed.deviceId)
-                        put("deviceName", removed.deviceName)
-                        put("reason", "host_revoked")
-                    },
-                )
+        if (clean.isEmpty()) return false
+        var removed: PeerClient? = null
+        for ((k, v) in authorizedTokens.entries.toList()) {
+            if (v.deviceId == clean) {
+                authorizedTokens.remove(k)
+                removed = v
             }
         }
-        return getInfoJson()
+        val hadReverse = reversePins.remove(clean) != null
+        val hadHint = clientPlaybackHints.remove(clean) != null
+        if (removed != null) {
+            persistTokens()
+            emitEvent(
+                "peer-disconnected",
+                JSONObject().apply {
+                    put("deviceId", removed.deviceId)
+                    put("deviceName", removed.deviceName)
+                    put("reason", "host_revoked")
+                },
+            )
+            emitEvent("clientsChanged", getInfoJson())
+            return true
+        }
+        if (hadReverse || hadHint) {
+            emitEvent("clientsChanged", getInfoJson())
+            return true
+        }
+        return false
     }
 
     fun updateSnapshot(snapshot: JSONObject) {
@@ -417,6 +459,7 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
             put("discoveryEnabled", discoveryEnabled.get())
             put("deviceId", deviceId)
             put("deviceName", deviceName)
+            put("deviceNameCustom", prefs.getBoolean(PREF_DEVICE_NAME_CUSTOM, false))
             put("platform", platform)
             put("hostIp", ip)
             put("port", port)
@@ -1499,17 +1542,17 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
 
     private fun buildDefaultDeviceName(plat: String): String {
         val model = Build.MODEL?.trim().orEmpty()
-        val suffix = when (plat) {
+        return when (plat) {
             "android-tv" -> "弥音电视"
             "android-car" -> "弥音车机"
-            "android-tablet" -> "弥音平板"
-            else -> "弥音手机"
+            "android-tablet" -> if (model.isNotEmpty()) "弥音平板 · $model" else "弥音平板"
+            else -> if (model.isNotEmpty()) "弥音手机 · $model" else "弥音手机"
         }
-        return if (model.isNotEmpty()) "$model · $suffix" else suffix
     }
 
     companion object {
         private const val PREFS_NAME = "melune_connect_host_v1"
+        private const val PREF_DEVICE_NAME_CUSTOM = "device_name_custom"
         private const val DEFAULT_HTTP_PORT = 43828
         private const val DISCOVERY_UDP_PORT = 43827
         private const val CLIENT_ONLINE_TIMEOUT_MS = 12_000L
@@ -1520,7 +1563,13 @@ function sendFile(){var lower=(fileName||'').toLowerCase();var isBundle=lower.en
             smallestScreenWidthDp: Int,
             isTv: Boolean = false,
             isCar: Boolean = false,
+            edition: String = BuildConfig.MELUNE_EDITION,
         ): String {
+            when (edition) {
+                "tv" -> return "android-tv"
+                "car" -> return "android-car"
+                "mobile" -> return if (smallestScreenWidthDp >= 600) "android-tablet" else "android-phone"
+            }
             if (isTv) return "android-tv"
             if (isCar) return "android-car"
             return if (smallestScreenWidthDp >= 600) "android-tablet" else "android-phone"

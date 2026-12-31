@@ -47,6 +47,9 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
   bool _draggingRemoteVol = false;
   double _remoteVolDraft = 0.8;
   double _preMuteRemoteVol = 0.8;
+  bool _editingLocalName = false;
+  final TextEditingController _localNameCtrl = TextEditingController();
+  final FocusNode _localNameFocus = FocusNode();
 
   @override
   void initState() {
@@ -108,6 +111,8 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
   @override
   void dispose() {
     _connect.removeListener(_onUpdate);
+    _localNameCtrl.dispose();
+    _localNameFocus.dispose();
     super.dispose();
   }
 
@@ -228,7 +233,175 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+
+          // 0. Local Device Identity Card (Edition-Locked Icon + Custom Rename, Fixes #150)
+          Container(
+            key: const ValueKey('connect_local_identity_card'),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            decoration: BoxDecoration(
+              color: ApplePalette.groupedCard(context),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: ApplePalette.cardBorder(context)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        _platformIcon(_connect.localPlatformTag),
+                        size: 18,
+                        color: accent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  _connect.deviceName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: ApplePalette.label(context),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  _connect.localPlatformLabel,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: accent,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 1.5),
+                          Text(
+                            _connect.hostRunning && _connect.hostIp != '127.0.0.1'
+                                ? '本机在线 · ${_connect.hostIp}:${_connect.hostPort} · PIN ${_connect.hostPin}'
+                                : '本机名称会在局域网配对中向其他设备展示',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: ApplePalette.secondaryLabel(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AppleGlassPillButton(
+                      key: const ValueKey('connect_rename_btn'),
+                      label: _editingLocalName ? '收起' : '重命名',
+                      height: 28,
+                      horizontalPadding: 10,
+                      fontSize: 11.5,
+                      onTap: () {
+                        setState(() {
+                          _editingLocalName = !_editingLocalName;
+                          if (_editingLocalName) {
+                            _localNameCtrl.text = _connect.deviceName;
+                          }
+                        });
+                        if (_editingLocalName) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _localNameFocus.requestFocus();
+                          });
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                if (_editingLocalName) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          height: 34,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: ApplePalette.subtleFill(context),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: accent.withValues(alpha: 0.45),
+                              width: 0.9,
+                            ),
+                          ),
+                          alignment: Alignment.centerLeft,
+                          child: EditableText(
+                            key: const ValueKey('connect_rename_input'),
+                            controller: _localNameCtrl,
+                            focusNode: _localNameFocus,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: ApplePalette.label(context),
+                            ),
+                            cursorColor: accent,
+                            backgroundCursorColor: const Color(0x00000000),
+                            onSubmitted: (v) async {
+                              if (v.trim().isEmpty) return;
+                              await _connect.setCustomDeviceName(v, app: app);
+                              if (mounted) {
+                                setState(() => _editingLocalName = false);
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      AppleGlassPillButton(
+                        key: const ValueKey('connect_rename_save_btn'),
+                        label: '保存',
+                        accentFill: true,
+                        height: 32,
+                        horizontalPadding: 12,
+                        fontSize: 12,
+                        onTap: () async {
+                          final v = _localNameCtrl.text.trim();
+                          if (v.isEmpty) return;
+                          await _connect.setCustomDeviceName(v, app: app);
+                          if (mounted) {
+                            setState(() => _editingLocalName = false);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
 
           // 1. Active Paired MELUNE Device Hero Card
           if (_connect.hasPairedRemote) ...[
@@ -488,8 +661,78 @@ class _OutputDeviceHubSheetState extends State<_OutputDeviceHubSheet> {
                           },
                         ),
                       ),
+                      const SizedBox(width: 8),
+                      AppleGlassPillButton(
+                        key: const ValueKey('connect_unpair_remote_btn'),
+                        icon: CupertinoIcons.xmark_circle,
+                        label: '断开',
+                        height: 36,
+                        horizontalPadding: 10,
+                        fontSize: 12,
+                        onTap: () async {
+                          await _connect.unpairRemote();
+                          app.showToast('已断开并移除该远端设备');
+                        },
+                      ),
                     ],
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // 1.5 Connected Inbound Devices List with Disconnect / Delete (#150)
+          if (_connect.connectedClients.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                '已连入本机设备 (${_connect.connectedClients.length})',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: ApplePalette.secondaryLabel(context),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              key: const ValueKey('connect_connected_clients_section'),
+              decoration: BoxDecoration(
+                color: ApplePalette.groupedCard(context),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: ApplePalette.cardBorder(context)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (var i = 0; i < _connect.connectedClients.length; i++) ...[
+                    Builder(
+                      builder: (_) {
+                        final c = _connect.connectedClients[i];
+                        final cid = (c['deviceId'] ?? '').toString().trim();
+                        final cname = (c['deviceName'] ?? '弥音设备').toString();
+                        final cplat = (c['platform'] ?? '').toString();
+                        final cip = (c['hostIp'] ?? '').toString();
+                        final label = MeluneConnectService.deviceLabelForPlatform(cplat);
+                        return _RadarDeviceRow(
+                          icon: _platformIcon(cplat, cname),
+                          iconColor: const Color(0xFF30D158),
+                          title: cname,
+                          subtitle:
+                              '$label · 已连接${cip.isNotEmpty ? ' · $cip' : ''}',
+                          onlineDot: true,
+                          actionLabel: '断开',
+                          onAction: () =>
+                              _connect.disconnectClient(cid, app: app),
+                          onTap: () =>
+                              _connect.disconnectClient(cid, app: app),
+                        );
+                      },
+                    ),
+                    if (i < _connect.connectedClients.length - 1)
+                      const AppleHairline(indent: 62),
+                  ],
                 ],
               ),
             ),

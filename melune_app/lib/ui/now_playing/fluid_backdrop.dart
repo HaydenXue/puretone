@@ -16,6 +16,18 @@ class MeluneFluidBackdrop extends StatefulWidget {
   final List<Color> colors;
   final bool animate;
 
+  /// Pre-compiles `shaders/melune_fluid.frag` in the background on desktop startup so
+  /// expanding PC fullscreen stage NEVER stalls Windows ANGLE/Skia rasterization (0ms open!).
+  static Future<void> prewarm() async {
+    if (_MeluneFluidBackdropState._cachedProgram != null) return;
+    try {
+      _MeluneFluidBackdropState._cachedProgram =
+          await ui.FragmentProgram.fromAsset('shaders/melune_fluid.frag');
+    } catch (_) {
+      // Headless widget tests gracefully stay on gradient fallback
+    }
+  }
+
   @override
   State<MeluneFluidBackdrop> createState() => _MeluneFluidBackdropState();
 }
