@@ -53,7 +53,10 @@ class PcSidebar extends StatelessWidget {
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
 
-    final prismTokens = PcPrismTokens.resolve(app.colorStyle);
+    final prismTokens = PcPrismTokens.resolve(
+      app.colorStyle,
+      reducedTransparency: app.glassPreset == GlassPreset.off,
+    );
 
     return AnimatedContainer(
       key: const ValueKey('pc_sidebar'),
@@ -274,29 +277,37 @@ class PcSidebar extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
 
-                  // Pinned "我喜欢"
-                  if (favoritePlaylist != null) ...[
-                    _SidebarPlaylistTile(
-                      title: context.tr('pc.myFavorites', '我喜欢的音乐'),
-                      count: favoritePlaylist.songCount,
-                      isFavoriteHero: true,
-                      coverUrl: favoritePlaylist.coverUrl,
-                      active: pc.currentKind == PcRouteKind.playlist &&
-                          pc.currentRoute.playlist?.globalCollectionId ==
-                              favoritePlaylist.globalCollectionId,
-                      onTap: () => pc.openPlaylist(favoritePlaylist),
-                      onSecondaryTap: (pos) => _openPlaylistMenu(
-                        context,
-                        app,
-                        favoritePlaylist,
-                        pos,
-                      ),
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                      child: AppleHairline(),
-                    ),
-                  ],
+                  // Always-Pinned "我喜欢的音乐" at the top of 我的歌单 (Fixes #143!)
+                  _SidebarPlaylistTile(
+                    key: const ValueKey('pc_sidebar_favorites_tile'),
+                    title: context.tr('pc.myFavorites', '我喜欢的音乐'),
+                    count: favoritePlaylist?.songCount ?? app.favoriteSongCount,
+                    isFavoriteHero: true,
+                    coverUrl: favoritePlaylist?.coverUrl ?? '',
+                    active: favoritePlaylist != null &&
+                        pc.currentKind == PcRouteKind.playlist &&
+                        pc.currentRoute.playlist?.globalCollectionId ==
+                            favoritePlaylist.globalCollectionId,
+                    onTap: () {
+                      if (favoritePlaylist != null) {
+                        pc.openPlaylist(favoritePlaylist);
+                      } else {
+                        pc.goTo(PcRouteKind.library);
+                      }
+                    },
+                    onSecondaryTap: favoritePlaylist == null
+                        ? null
+                        : (pos) => _openPlaylistMenu(
+                              context,
+                              app,
+                              favoritePlaylist,
+                              pos,
+                            ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: AppleHairline(),
+                  ),
 
                   // Local custom multi-source playlists when on 自建 tab
                   if (pc.playlistSidebarTab == 0)
@@ -575,12 +586,13 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
 
 class _SidebarPlaylistTile extends StatefulWidget {
   const _SidebarPlaylistTile({
+    super.key,
     required this.title,
     required this.count,
     required this.coverUrl,
     required this.active,
     required this.onTap,
-    required this.onSecondaryTap,
+    this.onSecondaryTap,
     this.isFavoriteHero = false,
   });
 
@@ -589,7 +601,7 @@ class _SidebarPlaylistTile extends StatefulWidget {
   final String coverUrl;
   final bool active;
   final VoidCallback onTap;
-  final ValueChanged<Offset> onSecondaryTap;
+  final ValueChanged<Offset>? onSecondaryTap;
   final bool isFavoriteHero;
 
   @override
@@ -611,7 +623,9 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        onSecondaryTapUp: (d) => widget.onSecondaryTap(d.globalPosition),
+        onSecondaryTapUp: widget.onSecondaryTap == null
+            ? null
+            : (d) => widget.onSecondaryTap!(d.globalPosition),
         child: Container(
           height: 40,
           margin: const EdgeInsets.symmetric(vertical: 1.5),

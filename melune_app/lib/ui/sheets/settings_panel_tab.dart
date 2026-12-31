@@ -416,7 +416,7 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
       'AudioEngine: transition=${app.transitionMode}(${app.transitionDurationMs}ms) | fadeIn=${app.playbackFadeInEnabled} | gain=+${app.outputGainDb}dB | usbDac=${app.exclusiveAudioMode}',
       'SourcePriority: ${app.audioSourcePriority.join(' > ')}',
       'Lyrics: mode=${app.lyricRenderMode} | blur=${app.lyricBlurEnabled} | mini=${app.miniPlayerShowLyrics} | lock=${app.showLockScreenLyrics} | bt=${app.bluetoothCarLyrics} | desktop=${app.desktopLyricsEnabled}',
-      'Cache: ${_fmtBytes(_cacheUsedBytes)} / ${app.audioCacheMaxMb == 0 ? '无限' : '${app.audioCacheMaxMb}MB'} | Snapshot: ${_fmtBytes(_snapshotBytes)}',
+      'Cache: ${_fmtBytes(_cacheUsedBytes)} / ${app.audioCacheMaxMb < 0 ? '不缓存' : (app.audioCacheMaxMb == 0 ? '无限' : '${app.audioCacheMaxMb}MB')} | Snapshot: ${_fmtBytes(_snapshotBytes)}',
       'KeepAlive: notif=$_permNotif | battery=$_permBattery | overlay=$_permOverlay',
       'Plugins: ${enabledPlugins.length}/${hub.installed.length} enabled | safeMode=${hub.safeMode} | [${enabledPlugins.join(', ')}]',
     ];
@@ -1675,15 +1675,17 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
 
   // ==================== CATEGORY 3: 系统 ====================
   Widget _buildSystemCategory(BuildContext context, MeluneAppState app) {
-    final cacheLimitLabel = app.audioCacheMaxMb <= 0
-        ? '无限'
-        : (app.audioCacheMaxMb >= 1024
-            ? '${app.audioCacheMaxMb ~/ 1024} GB'
-            : '${app.audioCacheMaxMb} MB');
+    final cacheLimitLabel = app.audioCacheMaxMb < 0
+        ? '不缓存（纯在线流式）'
+        : (app.audioCacheMaxMb == 0
+            ? '无限'
+            : (app.audioCacheMaxMb >= 1024
+                ? '${app.audioCacheMaxMb ~/ 1024} GB'
+                : '${app.audioCacheMaxMb} MB'));
     final cacheRatio = (app.audioCacheMaxMb > 0 && _cacheMaxBytes > 0)
         ? (_cacheUsedBytes / _cacheMaxBytes).clamp(0.0, 1.0)
         : 0.0;
-    const cacheStops = <int>[500, 1024, 2048, 4096, 0];
+    const cacheStops = <int>[-1, 500, 1024, 2048, 4096, 0];
     final activeCacheStop = cacheStops.contains(app.audioCacheMaxMb) ? app.audioCacheMaxMb : 2048;
 
     return Column(
@@ -1756,8 +1758,12 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
                     onChanged: (mb) async {
                       await app.setAudioCacheMaxMb(mb);
                       await _refreshSystemStats();
+                      if (mb < 0) {
+                        app.showToast('已切换为不缓存听歌（纯在线流式，不写入磁盘音频缓存）');
+                      }
                     },
                     segments: const [
+                      (-1, '不缓存'),
                       (500, '500M'),
                       (1024, '1G'),
                       (2048, '2G'),

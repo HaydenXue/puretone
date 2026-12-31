@@ -7,10 +7,10 @@ import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/account_settings_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
 
 /// Anchored Liquid Glass Popovers for MELUNE Pure PC Desktop:
 /// - Top-Right Account Popover (avatar, VIP badge, multi-account switcher, archive shortcut)
@@ -115,29 +115,21 @@ class _GlassPopoverCard extends StatelessWidget {
           child: body,
         ),
       ),
-      child: LiquidGlass(
-        style: AppleGlass.dockOf(context),
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.all(15),
-          decoration: BoxDecoration(
-            color: dark ? const Color(0xCC151822) : const Color(0xE2FFFFFF),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: dark ? const Color(0x32FFFFFF) : const Color(0x200B0D14),
-              width: 0.85,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF000000)
-                    .withValues(alpha: dark ? 0.50 : 0.16),
-                blurRadius: 34,
-                offset: const Offset(0, 16),
-              ),
-            ],
+      child: PcGlassSurface(
+        borderRadius: 20,
+        blurSigma: 16,
+        padding: const EdgeInsets.all(15),
+        backgroundColor: dark ? const Color(0xCC151822) : const Color(0xE2FFFFFF),
+        borderColor: dark ? const Color(0x32FFFFFF) : const Color(0x200B0D14),
+        shadows: [
+          BoxShadow(
+            color: const Color(0xFF000000)
+                .withValues(alpha: dark ? 0.50 : 0.16),
+            blurRadius: 34,
+            offset: const Offset(0, 16),
           ),
-          child: child,
-        ),
+        ],
+        child: child,
       ),
     );
   }

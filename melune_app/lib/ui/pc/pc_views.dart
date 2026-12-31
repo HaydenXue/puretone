@@ -120,7 +120,7 @@ class _PcFramedWorkbench extends StatelessWidget {
         Expanded(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
+              constraints: const BoxConstraints(maxWidth: 1160),
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 92),
                 child: child,
@@ -369,6 +369,39 @@ class PcHomeView extends StatelessWidget {
                 title: pl.name,
                 subtitle: '${pl.songCount} 首',
                 onTap: () => pc.openPlaylist(pl),
+              );
+            },
+          ),
+        ],
+
+        // Shelf 3: Official Rank Charts Grid (eliminates widescreen right-side void, #144!)
+        if (app.rankCharts.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          _PcSectionHeader(
+            title: '官方热歌榜单',
+            actionLabel: '全部榜单',
+            onAction: () => pc.goTo(PcRouteKind.rankings),
+          ),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 200,
+              childAspectRatio: 0.84,
+              crossAxisSpacing: 14,
+              mainAxisSpacing: 14,
+            ),
+            itemCount: app.rankCharts.length.clamp(0, 8),
+            itemBuilder: (context, idx) {
+              final chart = app.rankCharts[idx];
+              return _PcSquareCard(
+                coverUrl: chart.coverUrl,
+                title: chart.name,
+                subtitle: chart.updateFrequency.isNotEmpty
+                    ? chart.updateFrequency
+                    : '实时热度榜单',
+                onTap: () => pc.openRankChart(chart),
               );
             },
           ),

@@ -167,6 +167,9 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                   ? CoverStudioStage(
                       key: ValueKey('pc_visual_${visualMode.name}'),
                       showChrome: false,
+                      showBottomControls: true,
+                      hudVisible: _hudVisible,
+                      onInteraction: _bumpHud,
                       embeddedLandscape: true,
                       controlledMode: visualMode,
                       onModeChanged: (next) {
@@ -187,14 +190,15 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                       : _buildStudioSplitStage(context, app, song, haloColor)),
             ),
 
-            // Unified Auto-Hiding Single-Row Crystal LiquidGlass Top Bar
+            // Unified Auto-Hiding Single-Row Crisp White-Active Frosted Top Bar (1:1 v2.9.1!)
             Positioned(
               left: 26,
               right: 26,
               top: 18,
               child: AnimatedOpacity(
                 opacity: _hudVisible ? 1.0 : 0.0,
-                duration: const Duration(milliseconds: 180),
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
                 child: IgnorePointer(
                   ignoring: !_hudVisible,
                   child: Row(
@@ -209,20 +213,65 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                         onTap: widget.onClose,
                       ),
                       const Spacer(),
-                      // Single Crystal LiquidGlass 6-Style Switcher Capsule
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 456),
-                        child: AppleGlassSegmentBar<PcImmersiveMode>(
-                          key: const ValueKey('pc_stage_mode_bar'),
-                          value: _mode,
-                          onArtwork: true,
-                          onChanged: (next) {
-                            _bumpHud();
-                            setState(() => _mode = next);
-                          },
-                          segments: [
+                      // Single Crisp Frosted White-Active 6-Style Switcher Capsule
+                      Container(
+                        key: const ValueKey('pc_stage_mode_bar'),
+                        padding: const EdgeInsets.all(3.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0x5210131E),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: const Color(0x2EFFFFFF),
+                            width: 0.9,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x40000000),
+                              blurRadius: 20,
+                              offset: Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             for (final m in PcImmersiveMode.values)
-                              (m, m.labelOf(context)),
+                              MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  onTap: () {
+                                    _bumpHud();
+                                    setState(() => _mode = m);
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    curve: Curves.easeOutCubic,
+                                    height: 30,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: _mode == m
+                                          ? const Color(0xFFFFFFFF)
+                                          : const Color(0x00000000),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      m.labelOf(context),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: _mode == m
+                                            ? FontWeight.w700
+                                            : FontWeight.w600,
+                                        color: _mode == m
+                                            ? const Color(0xFF10131E)
+                                            : const Color(0xCCFFFFFF),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -303,12 +352,13 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
               ),
             ),
 
-            // Unified Auto-Hiding Bottom Transport HUD
-            Positioned(
-              left: 48,
-              right: 48,
-              bottom: 20,
-              child: AnimatedOpacity(
+            // Unified Auto-Hiding Bottom Transport HUD (Studio & Centered Lyrics only; visual stages render their own studio-matched controls!)
+            if (visualMode == null)
+              Positioned(
+                left: 48,
+                right: 48,
+                bottom: 20,
+                child: AnimatedOpacity(
                 opacity: _hudVisible ? 1.0 : 0.0,
                 duration: const Duration(milliseconds: 180),
                 child: IgnorePointer(

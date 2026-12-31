@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,9 @@ import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/now_playing/cover_studio_stage.dart';
 import 'package:melune_v3/ui/now_playing/krc_lyrics_view.dart';
 import 'package:melune_v3/ui/now_playing/now_playing_stage.dart';
+import 'package:melune_v3/ui/pages/home_page.dart';
+import 'package:melune_v3/ui/pc/pc_shell.dart';
+import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/output_device_hub_sheet.dart';
 import 'package:melune_v3/ui/sheets/settings_panel_tab.dart';
 import 'package:melune_v3/ui/shell/car_shell.dart';
@@ -148,7 +152,13 @@ Widget _wrapApp(MeluneAppState app, Widget home) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    MeluneConnectService.disableAutoStartInTests = true;
+    SharedPreferences.setMockInitialValues({
+      'v3.connect.hostAutoStart': false,
+    });
+  });
+  tearDown(() {
+    MeluneConnectService.disableAutoStartInTests = false;
   });
 
   group('Connect 2.0 virtual NIC filter & passive UDP beacon cache', () {
@@ -526,6 +536,11 @@ void main() {
     expect(find.text('本机码与 NAS'), findsOneWidget);
     expect(find.text('72%'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    connect.remoteIp = '';
+    connect.remoteToken = '';
+    connect.remoteOnline = false;
+    connect.remoteSnapshot = const {};
+    await tester.runAsync(() => MeluneConnectService.instance.stopHost(app));
   });
 
   testWidgets('Settings About tab omits personal contributor IDs and renders Star 开源 cleanly at 360px', (tester) async {
@@ -551,5 +566,132 @@ void main() {
     expect(find.textContaining('@kestrenuke'), findsNothing);
     expect(find.text('Star 开源'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  group('Round 3 regressions: #140 TV focus, #142-#144 PC glass/sidebar, #145 no-cache, #146 RSA2, #149 home hub & studio credits', () {
+    test('KrcParser.purifyAmll strips 弦乐录音棚/弦乐录音师 compound studio credits while preserving real lyrics', () {
+      const raw = ParsedLyrics(
+        isWordByWord: false,
+        sourceLabel: '酷狗 LRC',
+        lines: [
+          LyricLine(startMs: 0, endMs: 1000, text: '自讨没趣 - 江语晨'),
+          LyricLine(startMs: 1000, endMs: 2000, text: '弦乐录音棚: 九紫天诚'),
+          LyricLine(startMs: 2000, endMs: 3000, text: '弦乐录音师: 董方昱'),
+          LyricLine(startMs: 3000, endMs: 4000, text: '人声录音棚：北京录音室'),
+          LyricLine(startMs: 4000, endMs: 5000, text: '监棚：张伟'),
+          LyricLine(startMs: 12000, endMs: 16000, text: '我自讨没趣 才问你去哪里'),
+          LyricLine(startMs: 16000, endMs: 20000, text: '风吹散了记忆'),
+        ],
+      );
+      final clean = KrcParser.purifyAmll(raw, trackTitle: '自讨没趣', trackArtist: '江语晨');
+      expect(clean.lines.length, 2);
+      expect(clean.lines.first.text, '我自讨没趣 才问你去哪里');
+    });
+
+    test('KugouCrypto.rsaEncryptPkcs1Hex produces valid RSA2 hex ciphertext for artist follow (#146)', () {
+      final p = KugouCrypto.rsaEncryptPkcs1Hex({'clienttime': 1767170000, 'key': '1234567890abcdef'});
+      expect(p.length, greaterThanOrEqualTo(256));
+      expect(RegExp(r'^[0-9a-fA-F]+$').hasMatch(p), isTrue);
+    });
+
+    test('MeluneAppState supports -1 no-cache streaming (#145) and home shortcut custom ordering (#149)', () async {
+      final app = _makeTestApp();
+      addTearDown(app.dispose);
+      await app.setAudioCacheMaxMb(-1);
+      expect(app.audioCacheMaxMb, -1);
+
+      const allIds = ['builtin:connect', 'builtin:audio_fx', 'builtin:lyric_workshop', 'builtin:replay'];
+      app.moveHomeShortcut('builtin:replay', -2, allIds);
+      final ordered = app.resolvedHomeShortcutIds(allIds);
+      expect(ordered[1], 'builtin:replay');
+
+      app.toggleHomeShortcutVisible('builtin:lyric_workshop');
+      expect(app.hiddenHomeShortcuts.contains('builtin:lyric_workshop'), isTrue);
+      app.resetHomeShortcuts();
+      expect(app.hiddenHomeShortcuts, isEmpty);
+    });
+
+    testWidgets('Settings System tab exposes 不缓存 streaming stop (#145)', (tester) async {
+      tester.view.physicalSize = const Size(412, 840);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final app = _makeTestApp();
+      addTearDown(app.dispose);
+
+      await tester.pumpWidget(_wrapApp(app, const Surface(child: SettingsPanelTab())));
+      await tester.pump();
+      await tester.tap(find.text('系统'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+
+      expect(find.text('不缓存'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('PC Sidebar always pins 我喜欢的音乐 & footer Plugins/Settings, Dock renders high-contrast scrubber in GlassPreset.off (#142-#144)', (tester) async {
+      tester.view.physicalSize = const Size(1360, 840);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final app = _makeTestApp()..glassPreset = GlassPreset.off;
+      final pc = PcWorkspaceState();
+      addTearDown(app.dispose);
+      addTearDown(pc.dispose);
+
+      await tester.pumpWidget(_wrapApp(app, MelunePcShell(initialState: pc, autoStartServices: false)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 240));
+
+      expect(find.byKey(const ValueKey('pc_sidebar_favorites_tile')), findsOneWidget);
+      expect(find.byKey(const ValueKey('pc_dock_scrubber')), findsOneWidget);
+      expect(find.text('扩展插件'), findsWidgets);
+      expect(find.text('偏好设置'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('MeluneTvShell auto-focuses top tab on boot and responds to D-pad arrows (#140)', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final app = _makeTestApp();
+      addTearDown(app.dispose);
+
+      await tester.pumpWidget(_wrapApp(app, const MeluneTvShell(autoStartHost: false, initialTab: 1)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+
+      expect(FocusManager.instance.primaryFocus, isNotNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Mobile HomePage renders customizable dual-column Quick Hub & Extensions grid (#149)', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final app = _makeTestApp();
+      addTearDown(app.dispose);
+
+      await tester.pumpWidget(
+        _wrapApp(
+          app,
+          Surface(child: HomePage(bottomInset: 100, onJumpToBrowse: () {})),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+
+      expect(find.byKey(const ValueKey('home_quick_hub_grid')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home_shortcuts_edit_btn')), findsOneWidget);
+      expect(find.text('弥音接力'), findsOneWidget);
+      expect(find.text('音效与均衡'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -33,6 +33,7 @@ class DesktopWindowBridge {
   void NotifyTrayAction(const std::string& action);
 
   flutter::EncodableMap PickFolder();
+  flutter::EncodableMap PickFileText();
   bool OpenExternalUrl(const std::string& url);
   bool AllowConnectFirewall();
 

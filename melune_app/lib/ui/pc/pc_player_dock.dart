@@ -79,104 +79,55 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
             ),
           ),
 
-          // Centered Spacious 76px Crystal-Sheer GLSL LiquidGlass Floating Dock
+          // Centered Spacious 76px Zero-Stall Frosted Floating Dock (120fps on Windows Skia!)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 920),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    BoxShadow(
-                      color: (ambientOn ? accent : const Color(0xFF000000))
-                          .withValues(alpha: dark ? 0.26 : 0.12),
-                      blurRadius: 30,
-                      spreadRadius: -4,
-                      offset: const Offset(0, 12),
-                    ),
-                    BoxShadow(
-                      color: const Color(0xFF000000)
-                          .withValues(alpha: dark ? 0.42 : 0.11),
-                      blurRadius: 24,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: LiquidGlass(
-                  key: const ValueKey('pc_player_dock'),
-                  style: AppleGlass.dockOf(context),
-                  borderRadius: BorderRadius.circular(24),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: SizedBox(
-                      height: 76,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // Crystal-sheer inner veil (true water-droplet refraction clarity!)
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: dark
-                                    ? const [
-                                        Color(0x34141926),
-                                        Color(0x4C0E121E),
-                                      ]
-                                    : const [
-                                        Color(0x68FFFFFF),
-                                        Color(0x52F4F7FC),
-                                      ],
-                              ),
-                            ),
-                          ),
-                          // Subtle active-album Prism tint breath inside the glass capsule
-                          Positioned.fill(
-                            child: PcPrismWashLayer(
-                              surface: PcPrismWashSurface.dock,
-                              colors: app.fluidColors,
-                              style: app.colorStyle,
-                              enabled: ambientOn,
-                            ),
-                          ),
-                          // Luminous crystal specular edge & top meniscus sheen
-                          IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(
-                                  color: dark
-                                      ? const Color(0x48FFFFFF)
-                                      : const Color(0x88FFFFFF),
-                                  width: 1.0,
-                                ),
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  stops: const [0.0, 0.28, 1.0],
-                                  colors: dark
-                                      ? const [
-                                          Color(0x28FFFFFF),
-                                          Color(0x06FFFFFF),
-                                          Color(0x00000000),
-                                        ]
-                                      : const [
-                                          Color(0x88FFFFFF),
-                                          Color(0x1CFFFFFF),
-                                          Color(0x00FFFFFF),
-                                        ],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          // Dock Interactive Content
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            child: Row(
-                              children: [
+              constraints: const BoxConstraints(maxWidth: 1020),
+              child: PcGlassSurface(
+                key: const ValueKey('pc_player_dock'),
+                borderRadius: 24,
+                blurSigma: 16,
+                backgroundColor: app.glassPreset == GlassPreset.off
+                    ? (dark ? const Color(0xF5151924) : const Color(0xFAFFFFFF))
+                    : (dark ? const Color(0x9E131826) : const Color(0xB8FFFFFF)),
+                borderColor: app.glassPreset == GlassPreset.off
+                    ? (dark ? const Color(0x3CFFFFFF) : const Color(0x280B0D14))
+                    : (dark ? const Color(0x46FFFFFF) : const Color(0x96FFFFFF)),
+                shadows: [
+                  BoxShadow(
+                    color: (ambientOn ? accent : const Color(0xFF000000))
+                        .withValues(alpha: dark ? 0.26 : 0.12),
+                    blurRadius: 30,
+                    spreadRadius: -4,
+                    offset: const Offset(0, 12),
+                  ),
+                  BoxShadow(
+                    color: const Color(0xFF000000)
+                        .withValues(alpha: dark ? 0.42 : 0.11),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+                child: SizedBox(
+                  height: 76,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Subtle active-album Prism tint breath inside the glass capsule
+                      Positioned.fill(
+                        child: PcPrismWashLayer(
+                          surface: PcPrismWashSurface.dock,
+                          colors: app.fluidColors,
+                          style: app.colorStyle,
+                          enabled: ambientOn,
+                        ),
+                      ),
+                      // Dock Interactive Content
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Row(
+                          children: [
                                 // LEFT (29%): Luminous Cover + Track Identity + Quality Pill + Heart
                                 Expanded(
                                   flex: 29,
@@ -660,85 +611,189 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                           );
                                                         },
                                                         child: SizedBox(
-                                                          height: 16,
-                                                          child: Center(
-                                                            child: Stack(
-                                                              alignment:
-                                                                  Alignment
-                                                                      .centerLeft,
-                                                              children: [
-                                                                Container(
-                                                                  height: 4,
-                                                                  decoration:
-                                                                      BoxDecoration(
-                                                                    color: dark
-                                                                        ? const Color(
-                                                                            0x28FFFFFF,
-                                                                          )
-                                                                        : const Color(
-                                                                            0x1C0B0D14,
-                                                                          ),
-                                                                    borderRadius:
-                                                                        BorderRadius
-                                                                            .circular(
-                                                                      99,
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                                if (hasClimax)
-                                                                  Positioned(
-                                                                    left: (climax.startMs /
-                                                                                durMs)
-                                                                            .clamp(
-                                                                          0.0,
-                                                                          1.0,
-                                                                        ) *
-                                                                        box.maxWidth,
-                                                                    width: ((climax.endMs -
-                                                                                    climax.startMs) /
-                                                                                durMs)
-                                                                            .clamp(
-                                                                          0.02,
-                                                                          1.0,
-                                                                        ) *
-                                                                        box.maxWidth,
-                                                                    child:
-                                                                        Container(
-                                                                      height: 4,
-                                                                      decoration:
-                                                                          BoxDecoration(
-                                                                        color: accent
-                                                                            .withValues(
-                                                                          alpha:
-                                                                              0.38,
-                                                                        ),
-                                                                        borderRadius:
-                                                                            BorderRadius.circular(
-                                                                          99,
-                                                                        ),
-                                                                      ),
-                                                                    ),
-                                                                  ),
-                                                                FractionallySizedBox(
-                                                                  widthFactor:
-                                                                      ratio,
-                                                                  child:
-                                                                      Container(
-                                                                    height: 4,
+                                                          key: const ValueKey(
+                                                            'pc_dock_scrubber',
+                                                          ),
+                                                          height: 18,
+                                                          child: Builder(
+                                                            builder: (_) {
+                                                              final reduced =
+                                                                  app.glassPreset ==
+                                                                      GlassPreset
+                                                                          .off;
+                                                              final activeHover =
+                                                                  _scrubbing ||
+                                                                      _hoverScrubRatio !=
+                                                                          null;
+                                                              final trackH =
+                                                                  activeHover
+                                                                      ? 6.0
+                                                                      : (reduced
+                                                                          ? 5.5
+                                                                          : 4.5);
+                                                              final trackColor =
+                                                                  dark
+                                                                      ? (reduced
+                                                                          ? const Color(
+                                                                              0x4AFFFFFF,
+                                                                            )
+                                                                          : const Color(
+                                                                              0x34FFFFFF,
+                                                                            ))
+                                                                      : (reduced
+                                                                          ? const Color(
+                                                                              0x3A0B0D14,
+                                                                            )
+                                                                          : const Color(
+                                                                              0x240B0D14,
+                                                                            ));
+                                                              final thumbX =
+                                                                  (ratio *
+                                                                          box.maxWidth)
+                                                                      .clamp(
+                                                                    0.0,
+                                                                    box.maxWidth,
+                                                                  );
+                                                              return Stack(
+                                                                clipBehavior:
+                                                                    Clip.none,
+                                                                alignment:
+                                                                    Alignment
+                                                                        .centerLeft,
+                                                                children: [
+                                                                  Container(
+                                                                    height:
+                                                                        trackH,
                                                                     decoration:
                                                                         BoxDecoration(
                                                                       color:
-                                                                          accent,
+                                                                          trackColor,
                                                                       borderRadius:
                                                                           BorderRadius
                                                                               .circular(
                                                                         99,
                                                                       ),
+                                                                      border: reduced
+                                                                          ? Border.all(
+                                                                              color: dark
+                                                                                  ? const Color(0x28FFFFFF)
+                                                                                  : const Color(0x240B0D14),
+                                                                              width: 0.6,
+                                                                            )
+                                                                          : null,
                                                                     ),
                                                                   ),
-                                                                ),
-                                                              ],
-                                                            ),
+                                                                  if (hasClimax)
+                                                                    Positioned(
+                                                                      left: (climax.startMs /
+                                                                                  durMs)
+                                                                              .clamp(
+                                                                            0.0,
+                                                                            1.0,
+                                                                          ) *
+                                                                          box.maxWidth,
+                                                                      width: ((climax.endMs -
+                                                                                      climax.startMs) /
+                                                                                  durMs)
+                                                                              .clamp(
+                                                                            0.02,
+                                                                            1.0,
+                                                                          ) *
+                                                                          box.maxWidth,
+                                                                      child:
+                                                                          Container(
+                                                                        height:
+                                                                            trackH,
+                                                                        decoration:
+                                                                            BoxDecoration(
+                                                                          color: accent
+                                                                              .withValues(
+                                                                            alpha:
+                                                                                0.42,
+                                                                          ),
+                                                                          borderRadius:
+                                                                              BorderRadius.circular(
+                                                                            99,
+                                                                          ),
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  FractionallySizedBox(
+                                                                    widthFactor:
+                                                                        ratio,
+                                                                    child:
+                                                                        Container(
+                                                                      height:
+                                                                          trackH,
+                                                                      decoration:
+                                                                          BoxDecoration(
+                                                                        color:
+                                                                            accent,
+                                                                        borderRadius:
+                                                                            BorderRadius
+                                                                                .circular(
+                                                                          99,
+                                                                        ),
+                                                                        boxShadow: [
+                                                                          BoxShadow(
+                                                                            color: accent.withValues(
+                                                                              alpha: reduced ? 0.55 : 0.35,
+                                                                            ),
+                                                                            blurRadius: 6,
+                                                                          ),
+                                                                        ],
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                  if (activeHover ||
+                                                                      reduced)
+                                                                    Positioned(
+                                                                      left: (thumbX -
+                                                                              (activeHover
+                                                                                  ? 5.5
+                                                                                  : 4.5))
+                                                                          .clamp(
+                                                                        0.0,
+                                                                        (box.maxWidth -
+                                                                                11)
+                                                                            .clamp(
+                                                                          0.0,
+                                                                          box.maxWidth,
+                                                                        ),
+                                                                      ),
+                                                                      child:
+                                                                          Container(
+                                                                        width: activeHover
+                                                                            ? 11
+                                                                            : 9,
+                                                                        height: activeHover
+                                                                            ? 11
+                                                                            : 9,
+                                                                        decoration:
+                                                                            BoxDecoration(
+                                                                          color: dark
+                                                                              ? const Color(0xFFFFFFFF)
+                                                                              : accent,
+                                                                          shape:
+                                                                              BoxShape.circle,
+                                                                          border: Border.all(
+                                                                            color: dark
+                                                                                ? accent
+                                                                                : const Color(0xFFFFFFFF),
+                                                                            width: 1.8,
+                                                                          ),
+                                                                          boxShadow: [
+                                                                            BoxShadow(
+                                                                              color: const Color(0xFF000000).withValues(alpha: 0.35),
+                                                                              blurRadius: 5,
+                                                                            ),
+                                                                          ],
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                ],
+                                                              );
+                                                            },
                                                           ),
                                                         ),
                                                       ),
@@ -810,40 +865,43 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                           },
                                         ),
                                       ),
-                                      const SizedBox(width: 6),
+                                      const SizedBox(width: 8),
                                       _DockIconBtn(
                                         icon: CupertinoIcons.quote_bubble,
                                         active: widget.pc.inspectorOpen &&
                                             widget.pc.inspectorTab ==
                                                 PcInspectorTab.lyrics,
-                                        size: 15,
+                                        size: 15.5,
                                         onTap: () => widget.pc
                                             .toggleInspectorTab(
                                           PcInspectorTab.lyrics,
                                         ),
                                       ),
+                                      const SizedBox(width: 6),
                                       _DockIconBtn(
                                         icon: CupertinoIcons.list_bullet,
                                         active: widget.pc.inspectorOpen &&
                                             widget.pc.inspectorTab ==
                                                 PcInspectorTab.queue,
-                                        size: 15,
+                                        size: 15.5,
                                         onTap: () => widget.pc
                                             .toggleInspectorTab(
                                           PcInspectorTab.queue,
                                         ),
                                       ),
+                                      const SizedBox(width: 6),
                                       _DockIconBtn(
                                         icon: CupertinoIcons.bubble_left,
                                         active: widget.pc.inspectorOpen &&
                                             widget.pc.inspectorTab ==
                                                 PcInspectorTab.comments,
-                                        size: 15,
+                                        size: 15.5,
                                         onTap: () => widget.pc
                                             .toggleInspectorTab(
                                           PcInspectorTab.comments,
                                         ),
                                       ),
+                                      const SizedBox(width: 6),
                                       _DockIconBtn(
                                         icon: CupertinoIcons.link,
                                         active: widget.pc.activePopover ==
@@ -851,12 +909,12 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                         dotColor: connectOnline
                                             ? const Color(0xFF30D158)
                                             : null,
-                                        size: 15,
+                                        size: 15.5,
                                         onTap: () => widget.pc.togglePopover(
                                           PcPopoverKind.connect,
                                         ),
                                       ),
-                                      const SizedBox(width: 6),
+                                      const SizedBox(width: 10),
                                       // Spacious mouse-wheel enabled Volume control
                                       Listener(
                                         onPointerSignal: (ev) {
@@ -993,8 +1051,6 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                   ),
                 ),
               ),
-            ),
-          ),
         ],
       ),
     );

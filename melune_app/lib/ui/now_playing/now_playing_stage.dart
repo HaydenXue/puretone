@@ -65,6 +65,8 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     curve: Curves.easeOutCubic,
   );
   bool _landscapeRightQueue = false;
+  bool _landscapeHudVisible = true;
+  Timer? _landscapeHudTimer;
   bool _lyricsImmersive = false;
   Timer? _lyricsHudTimer;
   bool _lastIsPlaying = false;
@@ -169,6 +171,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   void dispose() {
     _gravitySub?.cancel();
     _coverTiltNotifier.dispose();
+    _landscapeHudTimer?.cancel();
     _lyricsHudTimer?.cancel();
     _modeMorphCtrl.dispose();
     _playScaleCtrl.dispose();
@@ -420,6 +423,21 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   /// Unified Native 5-Style Landscape Stage (ZERO "封面视界" button/wording!):
   /// Directly switches via crystal top capsule: `双栏 | 黑胶 | 3D 画廊 | 时钟 | 画墙`
   /// with LayoutBuilder anti-clipping so 360dp~430dp phones ALWAYS show Prev/Play/Next!
+  void _bumpLandscapeHud(MeluneAppState app, {required bool isVisualMode}) {
+    if (!_landscapeHudVisible) {
+      setState(() => _landscapeHudVisible = true);
+    }
+    _landscapeHudTimer?.cancel();
+    if (!isVisualMode) return;
+    _landscapeHudTimer = Timer(const Duration(milliseconds: 3500), () {
+      if (!mounted) return;
+      final live = MeluneAppScope.of(context);
+      if (live.isPlaying && live.landscapeStageStyle != 'split') {
+        setState(() => _landscapeHudVisible = false);
+      }
+    });
+  }
+
   Widget _buildLandscapeClassicStudio(
     BuildContext context, {
     required MeluneAppState app,
@@ -442,6 +460,202 @@ class _NowPlayingStageState extends State<NowPlayingStage>
       'galleryWall' => CoverStudioMode.galleryWall,
       _ => null,
     };
+    final topBarVisible = visualMode == null || _landscapeHudVisible;
+
+    final topBar = Row(
+      children: [
+        AppleGlassCircleButton(
+          icon: CupertinoIcons.chevron_down,
+          size: 32,
+          iconSize: 15,
+          onArtwork: true,
+          onTap: widget.onDismiss,
+        ),
+        if (isPhoneLandscape) ...[
+          const SizedBox(width: 6),
+          AppleGlassPillButton(
+            icon: CupertinoIcons.device_phone_portrait,
+            label: context.tr('stage.portrait', '竖屏'),
+            height: 30,
+            horizontalPadding: 9,
+            fontSize: 11.5,
+            onArtwork: true,
+            onTap: () => _toggleManualLandscape(true),
+          ),
+        ],
+        const SizedBox(width: 8),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Container(
+                key: const ValueKey('landscape_stage_style_bar'),
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: const Color(0x5210131E),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0x2EFFFFFF),
+                    width: 0.85,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final item in [
+                      ('split', context.tr('stage.split', '双栏')),
+                      ('vinyl', context.tr('stage.vinyl', '黑胶')),
+                      ('coverFlow', context.tr('stage.coverFlow', '3D 画廊')),
+                      ('standbyClock', context.tr('stage.standbyClock', '时钟')),
+                      ('galleryWall', context.tr('stage.galleryWall', '画墙')),
+                    ])
+                      GestureDetector(
+                        onTap: () {
+                          app.setLandscapeStageStyle(item.$1);
+                          _bumpLandscapeHud(
+                            app,
+                            isVisualMode: item.$1 != 'split',
+                          );
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 170),
+                          curve: Curves.easeOutCubic,
+                          height: 28,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: styleId == item.$1
+                                ? const Color(0xFFFFFFFF)
+                                : const Color(0x00000000),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            item.$2,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: styleId == item.$1
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: styleId == item.$1
+                                  ? const Color(0xFF10131E)
+                                  : const Color(0xCCFFFFFF),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        if (visualMode == null && !_landscapeRightQueue && app.lyrics.hasTranslation) ...[
+          AppleGlassPillButton(
+            label: '译',
+            height: 29,
+            horizontalPadding: 9,
+            fontSize: 11.5,
+            onArtwork: true,
+            active: app.showTranslation,
+            onTap: app.toggleTranslation,
+          ),
+          const SizedBox(width: 5),
+        ],
+        if (visualMode == null && !_landscapeRightQueue && app.lyrics.hasRomanization) ...[
+          AppleGlassPillButton(
+            label: '音',
+            height: 29,
+            horizontalPadding: 9,
+            fontSize: 11.5,
+            onArtwork: true,
+            active: app.showRomanization,
+            onTap: app.toggleRomanization,
+          ),
+          const SizedBox(width: 5),
+        ],
+        AppleGlassCircleButton(
+          icon: CupertinoIcons.textformat,
+          size: 30,
+          iconSize: 13.5,
+          onArtwork: true,
+          onTap: () {
+            _bumpLandscapeHud(app, isVisualMode: visualMode != null);
+            showLyricWorkshopSheet(context);
+          },
+        ),
+        const SizedBox(width: 5),
+        AppleGlassCircleButton(
+          icon: CupertinoIcons.slider_horizontal_3,
+          size: 30,
+          iconSize: 14,
+          onArtwork: true,
+          onTap: () {
+            _bumpLandscapeHud(app, isVisualMode: visualMode != null);
+            showAudioEffectSheet(context);
+          },
+        ),
+        if (visualMode == null) ...[
+          const SizedBox(width: 5),
+          AppleGlassPillButton(
+            icon: _landscapeRightQueue
+                ? CupertinoIcons.quote_bubble
+                : CupertinoIcons.music_note_list,
+            label: _landscapeRightQueue
+                ? context.tr('pc.tabLyrics', '歌词')
+                : context.tr('stage.queue', '队列'),
+            height: 30,
+            horizontalPadding: 10,
+            fontSize: 11.5,
+            onArtwork: true,
+            active: _landscapeRightQueue,
+            onTap: () => setState(() => _landscapeRightQueue = !_landscapeRightQueue),
+          ),
+        ],
+      ],
+    );
+
+    // 100% Full-Bleed Edge-to-Edge Visual Modes (Vinyl / 3D CoverFlow / Clock / Mosaic Wall)
+    // with auto-hiding floating white-active top switcher pill!
+    if (visualMode != null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          CoverStudioStage(
+            key: ValueKey('mobile_landscape_visual_${visualMode.name}'),
+            showChrome: false,
+            showBottomControls: true,
+            hudVisible: _landscapeHudVisible,
+            onInteraction: () => _bumpLandscapeHud(app, isVisualMode: true),
+            embeddedLandscape: true,
+            controlledMode: visualMode,
+            onModeChanged: (next) {
+              app.setLandscapeStageStyle(switch (next) {
+                CoverStudioMode.vinyl => 'vinyl',
+                CoverStudioMode.coverFlow => 'coverFlow',
+                CoverStudioMode.standbyClock => 'standbyClock',
+                CoverStudioMode.galleryWall => 'galleryWall',
+              });
+            },
+            onExit: () => app.setLandscapeStageStyle('split'),
+          ),
+          Positioned(
+            left: math.max(14.0, pad.left),
+            right: math.max(14.0, pad.right),
+            top: math.max(8.0, pad.top + 6),
+            child: AnimatedOpacity(
+              opacity: topBarVisible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              child: IgnorePointer(
+                ignoring: !topBarVisible,
+                child: topBar,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
     return SafeArea(
       child: Padding(
@@ -453,200 +667,10 @@ class _NowPlayingStageState extends State<NowPlayingStage>
         ),
         child: Column(
           children: [
-            // Single Unified Native Landscape Top Bar
-            Row(
-              children: [
-                AppleGlassCircleButton(
-                  icon: CupertinoIcons.chevron_down,
-                  size: 32,
-                  iconSize: 15,
-                  onArtwork: true,
-                  onTap: widget.onDismiss,
-                ),
-                if (isPhoneLandscape) ...[
-                  const SizedBox(width: 6),
-                  AppleGlassPillButton(
-                    icon: CupertinoIcons.device_phone_portrait,
-                    label: context.tr('stage.portrait', '竖屏'),
-                    height: 30,
-                    horizontalPadding: 9,
-                    fontSize: 11.5,
-                    onArtwork: true,
-                    onTap: () => _toggleManualLandscape(true),
-                  ),
-                ],
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 368),
-                      child: AppleGlassSegmentBar<String>(
-                        key: const ValueKey('landscape_stage_style_bar'),
-                        value: styleId,
-                        onArtwork: true,
-                        onChanged: app.setLandscapeStageStyle,
-                        segments: [
-                          ('split', context.tr('stage.split', '双栏')),
-                          ('vinyl', context.tr('stage.vinyl', '黑胶')),
-                          ('coverFlow', context.tr('stage.coverFlow', '3D 画廊')),
-                          ('standbyClock', context.tr('stage.standbyClock', '时钟')),
-                          ('galleryWall', context.tr('stage.galleryWall', '画墙')),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (visualMode == null && !_landscapeRightQueue && app.lyrics.hasTranslation) ...[
-                  AppleGlassPillButton(
-                    label: '译',
-                    height: 29,
-                    horizontalPadding: 9,
-                    fontSize: 11.5,
-                    onArtwork: true,
-                    active: app.showTranslation,
-                    onTap: app.toggleTranslation,
-                  ),
-                  const SizedBox(width: 5),
-                ],
-                if (visualMode == null && !_landscapeRightQueue && app.lyrics.hasRomanization) ...[
-                  AppleGlassPillButton(
-                    label: '音',
-                    height: 29,
-                    horizontalPadding: 9,
-                    fontSize: 11.5,
-                    onArtwork: true,
-                    active: app.showRomanization,
-                    onTap: app.toggleRomanization,
-                  ),
-                  const SizedBox(width: 5),
-                ],
-                AppleGlassCircleButton(
-                  icon: CupertinoIcons.textformat,
-                  size: 30,
-                  iconSize: 13.5,
-                  onArtwork: true,
-                  onTap: () => showLyricWorkshopSheet(context),
-                ),
-                const SizedBox(width: 5),
-                AppleGlassCircleButton(
-                  icon: CupertinoIcons.slider_horizontal_3,
-                  size: 30,
-                  iconSize: 14,
-                  onArtwork: true,
-                  onTap: () => showAudioEffectSheet(context),
-                ),
-                if (visualMode == null) ...[
-                  const SizedBox(width: 5),
-                  AppleGlassPillButton(
-                    icon: _landscapeRightQueue
-                        ? CupertinoIcons.quote_bubble
-                        : CupertinoIcons.music_note_list,
-                    label: _landscapeRightQueue
-                        ? context.tr('pc.tabLyrics', '歌词')
-                        : context.tr('stage.queue', '队列'),
-                    height: 30,
-                    horizontalPadding: 10,
-                    fontSize: 11.5,
-                    onArtwork: true,
-                    active: _landscapeRightQueue,
-                    onTap: () => setState(() => _landscapeRightQueue = !_landscapeRightQueue),
-                  ),
-                ],
-              ],
-            ),
+            topBar,
             const SizedBox(height: 6),
             Expanded(
-              child: visualMode != null
-                  ? Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        CoverStudioStage(
-                          key: ValueKey('mobile_landscape_visual_${visualMode.name}'),
-                          showChrome: false,
-                          embeddedLandscape: true,
-                          controlledMode: visualMode,
-                          onModeChanged: (next) {
-                            app.setLandscapeStageStyle(switch (next) {
-                              CoverStudioMode.vinyl => 'vinyl',
-                              CoverStudioMode.coverFlow => 'coverFlow',
-                              CoverStudioMode.standbyClock => 'standbyClock',
-                              CoverStudioMode.galleryWall => 'galleryWall',
-                            });
-                          },
-                          onExit: () => app.setLandscapeStageStyle('split'),
-                        ),
-                        // Compact Bottom Transport Capsule so Prev/Play/Next are ALWAYS reachable
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 2,
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0x460C101B),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: const Color(0x36FFFFFF),
-                                  width: 0.75,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AppleGlassCircleButton(
-                                    icon: CupertinoIcons.backward_fill,
-                                    size: 30,
-                                    iconSize: 14,
-                                    onArtwork: true,
-                                    onTap: app.previousTrack,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  AppleGlassCircleButton(
-                                    icon: app.isPlaying
-                                        ? CupertinoIcons.pause_fill
-                                        : CupertinoIcons.play_fill,
-                                    size: 36,
-                                    iconSize: 16,
-                                    onArtwork: true,
-                                    active: true,
-                                    onTap: app.togglePlay,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  AppleGlassCircleButton(
-                                    icon: CupertinoIcons.forward_fill,
-                                    size: 30,
-                                    iconSize: 14,
-                                    onArtwork: true,
-                                    onTap: app.nextTrack,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  AppleGlassCircleButton(
-                                    icon: isFav
-                                        ? CupertinoIcons.heart_fill
-                                        : CupertinoIcons.heart,
-                                    size: 30,
-                                    iconSize: 14,
-                                    onArtwork: true,
-                                    iconColor: isFav
-                                        ? const Color(0xFFFF375F)
-                                        : Colors.white,
-                                    onTap: () {
-                                      if (song != null) app.toggleFavorite(song);
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : Row(
+              child: Row(
                       children: [
                         // LEFT COLUMN (44%): LayoutBuilder-safe Artwork + Meta + Controls (ZERO clipping on 390dp!)
                         Expanded(

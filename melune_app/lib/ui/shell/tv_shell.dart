@@ -55,6 +55,13 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   List<Song> _openPlaylistTracks = const [];
   bool _loadingPlaylist = false;
 
+  // TV Focus Nodes (Fixes Issue #140 XGIMI H3 / Android 8.0 TV remote unresponsive!)
+  final FocusNode _rootFocusNode = FocusNode(debugLabel: 'tv_root_focus');
+  late final List<FocusNode> _tabFocusNodes = List.generate(
+    5,
+    (i) => FocusNode(debugLabel: 'tv_tab_focus_$i'),
+  );
+
   // TV Search state
   final TextEditingController _searchCtrl = TextEditingController();
   List<Song> _searchResults = const [];
@@ -66,6 +73,10 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   void initState() {
     super.initState();
     _connect.addListener(_onConnectTick);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _tabFocusNodes[_tab.clamp(0, _tabFocusNodes.length - 1)].requestFocus();
+    });
   }
 
   void _onConnectTick() {
@@ -90,6 +101,10 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   void dispose() {
     _cinemaAutoHideTimer?.cancel();
     _connect.removeListener(_onConnectTick);
+    _rootFocusNode.dispose();
+    for (final n in _tabFocusNodes) {
+      n.dispose();
+    }
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -218,37 +233,71 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
           app.showToast('再按一次返回键退出弥音 TV');
         }
       },
-      child: Focus(
-        onKeyEvent: (_, ev) {
-          if (ev is! KeyDownEvent) return KeyEventResult.ignored;
-          final key = ev.logicalKey;
-          if (key == LogicalKeyboardKey.contextMenu ||
-              key == LogicalKeyboardKey.info ||
-              key == LogicalKeyboardKey.f1) {
-            _openAudioFxWithFocus(context);
-            return KeyEventResult.handled;
-          }
-          if (isPureCinema &&
-              (key == LogicalKeyboardKey.arrowUp ||
-                  key == LogicalKeyboardKey.arrowLeft)) {
-            setState(() => _topBarHidden = false);
-            return KeyEventResult.handled;
-          }
-          if (key == LogicalKeyboardKey.mediaPlayPause) {
-            app.togglePlay();
-            return KeyEventResult.handled;
-          }
-          if (key == LogicalKeyboardKey.mediaTrackNext) {
-            app.nextTrack();
-            return KeyEventResult.handled;
-          }
-          if (key == LogicalKeyboardKey.mediaTrackPrevious) {
-            app.previousTrack();
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
-        child: Surface(
+      child: FocusTraversalGroup(
+        policy: ReadingOrderTraversalPolicy(),
+        child: Focus(
+          focusNode: _rootFocusNode,
+          autofocus: true,
+          onKeyEvent: (node, ev) {
+            if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+            final key = ev.logicalKey;
+            if (key == LogicalKeyboardKey.contextMenu ||
+                key == LogicalKeyboardKey.info ||
+                key == LogicalKeyboardKey.f1) {
+              _openAudioFxWithFocus(context);
+              return KeyEventResult.handled;
+            }
+            if (isPureCinema &&
+                (key == LogicalKeyboardKey.arrowUp ||
+                    key == LogicalKeyboardKey.arrowLeft)) {
+              setState(() => _topBarHidden = false);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _tabFocusNodes[_tab].requestFocus();
+              });
+              return KeyEventResult.handled;
+            }
+            // Fallback D-pad recovery for Android 8.0 / XGIMI H3 TV remotes when no child holds focus (#140)
+            final primary = FocusManager.instance.primaryFocus;
+            final focusUnclaimed = primary == null || primary == _rootFocusNode;
+            if (focusUnclaimed &&
+                (key == LogicalKeyboardKey.arrowLeft ||
+                    key == LogicalKeyboardKey.arrowRight ||
+                    key == LogicalKeyboardKey.arrowUp ||
+                    key == LogicalKeyboardKey.arrowDown ||
+                    key == LogicalKeyboardKey.select ||
+                    key == LogicalKeyboardKey.enter ||
+                    key == LogicalKeyboardKey.numpadEnter)) {
+              if (_topBarHidden) {
+                setState(() => _topBarHidden = false);
+              }
+              if (key == LogicalKeyboardKey.arrowRight) {
+                final next = (_tab + 1).clamp(0, 4);
+                _selectTab(next, app);
+                _tabFocusNodes[next].requestFocus();
+              } else if (key == LogicalKeyboardKey.arrowLeft) {
+                final prev = (_tab - 1).clamp(0, 4);
+                _selectTab(prev, app);
+                _tabFocusNodes[prev].requestFocus();
+              } else {
+                _tabFocusNodes[_tab].requestFocus();
+              }
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.mediaPlayPause) {
+              app.togglePlay();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.mediaTrackNext) {
+              app.nextTrack();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.mediaTrackPrevious) {
+              app.previousTrack();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Surface(
           color: const Color(0xFF06070D),
           child: Stack(
             key: const ValueKey('melune_tv_apple_shell'),
@@ -340,6 +389,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -396,6 +446,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _TvTopPillTab(
+                      focusNode: _tabFocusNodes[0],
                       label: context.tr('nav.nowPlaying', '正在播放'),
                       icon: app.isPlaying ? CupertinoIcons.waveform : null,
                       selected: _tab == 0,
@@ -403,23 +454,27 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                       onSelect: () => _selectTab(0, app),
                     ),
                     _TvTopPillTab(
+                      focusNode: _tabFocusNodes[1],
                       label: context.tr('nav.home', '主页'),
                       selected: _tab == 1,
                       autofocus: _tab == 1,
                       onSelect: () => _selectTab(1, app),
                     ),
                     _TvTopPillTab(
+                      focusNode: _tabFocusNodes[2],
                       label: context.tr('nav.library', '资料库'),
                       selected: _tab == 2,
                       onSelect: () => _selectTab(2, app),
                     ),
                     _TvTopPillTab(
+                      focusNode: _tabFocusNodes[3],
                       label: '搜索',
                       icon: CupertinoIcons.search,
                       selected: _tab == 3,
                       onSelect: () => _selectTab(3, app),
                     ),
                     _TvTopPillTab(
+                      focusNode: _tabFocusNodes[4],
                       label: '手机接力',
                       statusDot: connectOnline ? const Color(0xFF30D158) : null,
                       selected: _tab == 4,
@@ -1245,6 +1300,7 @@ class _TvTopPillTab extends StatefulWidget {
     required this.label,
     required this.selected,
     required this.onSelect,
+    this.focusNode,
     this.icon,
     this.statusDot,
     this.autofocus = false,
@@ -1253,6 +1309,7 @@ class _TvTopPillTab extends StatefulWidget {
   final String label;
   final bool selected;
   final VoidCallback onSelect;
+  final FocusNode? focusNode;
   final IconData? icon;
   final Color? statusDot;
   final bool autofocus;
@@ -1262,12 +1319,13 @@ class _TvTopPillTab extends StatefulWidget {
 }
 
 class _TvTopPillTabState extends State<_TvTopPillTab> {
-  final FocusNode _focusNode = FocusNode();
+  FocusNode? _ownedNode;
+  FocusNode get _focusNode => widget.focusNode ?? (_ownedNode ??= FocusNode());
   bool _focused = false;
 
   @override
   void dispose() {
-    _focusNode.dispose();
+    _ownedNode?.dispose();
     super.dispose();
   }
 
@@ -1284,7 +1342,10 @@ class _TvTopPillTabState extends State<_TvTopPillTab> {
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
             (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
+                ev.logicalKey == LogicalKeyboardKey.enter ||
+                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                ev.logicalKey == LogicalKeyboardKey.space)) {
           widget.onSelect();
           return KeyEventResult.handled;
         }
@@ -1368,7 +1429,10 @@ class _TvAccountPillState extends State<_TvAccountPill> {
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
             (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
+                ev.logicalKey == LogicalKeyboardKey.enter ||
+                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                ev.logicalKey == LogicalKeyboardKey.space)) {
           widget.onActivate();
           return KeyEventResult.handled;
         }
@@ -1659,7 +1723,10 @@ class _TvPosterCardState extends State<_TvPosterCard> {
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
             (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
+                ev.logicalKey == LogicalKeyboardKey.enter ||
+                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                ev.logicalKey == LogicalKeyboardKey.space)) {
           widget.onActivate();
           return KeyEventResult.handled;
         }
@@ -1799,7 +1866,10 @@ class _TvControlOrbState extends State<_TvControlOrb> {
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
             (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
+                ev.logicalKey == LogicalKeyboardKey.enter ||
+                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                ev.logicalKey == LogicalKeyboardKey.space)) {
           widget.onActivate();
           return KeyEventResult.handled;
         }
@@ -1876,7 +1946,10 @@ class _TvChipButtonState extends State<_TvChipButton> {
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
             (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
+                ev.logicalKey == LogicalKeyboardKey.enter ||
+                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                ev.logicalKey == LogicalKeyboardKey.space)) {
           widget.onActivate();
           return KeyEventResult.handled;
         }
@@ -1954,7 +2027,10 @@ class _TvTrackCardState extends State<_TvTrackCard> {
       onKeyEvent: (_, ev) {
         if (ev is KeyDownEvent &&
             (ev.logicalKey == LogicalKeyboardKey.select ||
-                ev.logicalKey == LogicalKeyboardKey.enter)) {
+                ev.logicalKey == LogicalKeyboardKey.enter ||
+                ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                ev.logicalKey == LogicalKeyboardKey.space)) {
           widget.onActivate();
           return KeyEventResult.handled;
         }

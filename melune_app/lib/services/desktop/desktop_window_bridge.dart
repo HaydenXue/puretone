@@ -237,6 +237,29 @@ class DesktopWindowBridge {
     );
   }
 
+  /// Opens native Win32 `IFileOpenDialog` to select a `.melune/.json/.js/.txt`
+  /// local plugin bundle and returns its UTF-8 contents directly.
+  Future<({bool cancelled, String name, String text, String error})>
+      pickFileText({List<String>? extensions}) async {
+    final res = await _safeInvoke<Map<Object?, Object?>>(
+      'pickFileText',
+      {'extensions': ?extensions},
+    );
+    if (res == null) {
+      return (cancelled: true, name: '', text: '', error: '');
+    }
+    final text = (res['text'] ?? '').toString();
+    final name = (res['name'] ?? '').toString();
+    final error = (res['error'] ?? '').toString();
+    final cancelled = res['cancelled'] == true || text.isEmpty;
+    return (
+      cancelled: cancelled,
+      name: name,
+      text: cancelled ? '' : text,
+      error: error,
+    );
+  }
+
   Future<bool> openExternalUrl(String url) async {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return false;

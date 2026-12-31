@@ -2426,7 +2426,9 @@ class KugouApi {
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     try {
       final enc = KugouCrypto.aesEncryptRandom({'singerid': singerId, 'token': acc.token});
-      final p = KugouCrypto.rsaEncryptRawHex({'clienttime': nowSec, 'key': enc.key}).toUpperCase();
+      // KuGou /followservice/v3/(un)follow_singer requires PKCS1 v1.5 RSA (`rsaEncrypt2` in artist_follow.js),
+      // NOT raw no-padding RSA! Fixes Issue #146 ("关注歌手提示操作失败").
+      final p = KugouCrypto.rsaEncryptPkcs1Hex({'clienttime': nowSec, 'key': enc.key});
       final res = await _request(
         path: follow ? '/followservice/v3/follow_singer' : '/followservice/v3/unfollow_singer',
         method: 'POST',

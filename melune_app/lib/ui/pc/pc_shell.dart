@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:melune_v3/models/music_models.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
@@ -35,10 +36,12 @@ class MelunePcShell extends StatefulWidget {
     super.key,
     this.initialState,
     this.initialImmersiveMode = PcImmersiveMode.studio,
+    this.autoStartServices = true,
   });
 
   final PcWorkspaceState? initialState;
   final PcImmersiveMode initialImmersiveMode;
+  final bool autoStartServices;
 
   @override
   State<MelunePcShell> createState() => _MelunePcShellState();
@@ -80,7 +83,9 @@ class _MelunePcShellState extends State<MelunePcShell> {
       _wired = true;
       final app = MeluneAppScope.of(context);
       _boundApp = app;
-      unawaited(MeluneConnectService.instance.bindApp(app, autoResume: true));
+      if (widget.autoStartServices) {
+        unawaited(MeluneConnectService.instance.bindApp(app, autoResume: true));
+      }
       app.addListener(_syncNativeDesktopState);
       app.liveLyricNotifier.addListener(_syncDesktopFloatingLyrics);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -272,7 +277,10 @@ class _MelunePcShellState extends State<MelunePcShell> {
     final dark = ApplePalette.isDark(context);
     final accent = ApplePalette.accent(context);
     final outerBg = dark ? const Color(0xFF07080B) : const Color(0xFFECEFF6);
-    final prismTokens = PcPrismTokens.resolve(app.colorStyle);
+    final prismTokens = PcPrismTokens.resolve(
+      app.colorStyle,
+      reducedTransparency: app.glassPreset == GlassPreset.off,
+    );
     final ambientOn =
         app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
 
@@ -476,11 +484,28 @@ class _MelunePcShellState extends State<MelunePcShell> {
                       },
                     ),
 
-                    // Fullscreen Immersive Cinema Stage Overlay (crisp 180ms zero-stutter fade!)
+                    // Fullscreen Immersive Cinema Stage Overlay (1:1 v2.9.1 silky 360ms GPU slide-up!)
                     AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 180),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
+                      duration: const Duration(milliseconds: 360),
+                      reverseDuration: const Duration(milliseconds: 280),
+                      switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                      switchOutCurve: const Cubic(0.32, 0.72, 0.0, 1.0),
+                      transitionBuilder: (child, anim) {
+                        final isStage =
+                            child.key == const ValueKey('pc_immersive_slot');
+                        if (!isStage) return child;
+                        return SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 1.0),
+                            end: Offset.zero,
+                          ).animate(anim),
+                          child: FadeTransition(
+                            opacity: Tween<double>(begin: 0.88, end: 1.0)
+                                .animate(anim),
+                            child: child,
+                          ),
+                        );
+                      },
                       child: _pc.immersiveOpen
                           ? ValueListenableBuilder<bool>(
                               key: const ValueKey('pc_immersive_slot'),
@@ -535,17 +560,14 @@ class _MelunePcShellState extends State<MelunePcShell> {
         Center(
           child: SizedBox(
             width: 348,
-            child: LiquidGlass(
-              style: AppleGlass.dockOf(context),
-              borderRadius: BorderRadius.circular(22),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: dark ? const Color(0xD8151822) : const Color(0xECFFFFFF),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: ApplePalette.cardBorder(context)),
-                ),
-                child: Column(
+            child: PcGlassSurface(
+              borderRadius: 22,
+              blurSigma: 18,
+              padding: const EdgeInsets.all(20),
+              backgroundColor:
+                  dark ? const Color(0xDE151822) : const Color(0xF0FFFFFF),
+              borderColor: ApplePalette.cardBorder(context),
+              child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -614,7 +636,6 @@ class _MelunePcShellState extends State<MelunePcShell> {
               ),
             ),
           ),
-        ),
       ],
     );
   }

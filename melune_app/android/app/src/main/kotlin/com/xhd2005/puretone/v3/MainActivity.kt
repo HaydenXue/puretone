@@ -4,6 +4,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -48,6 +49,14 @@ class MainActivity : FlutterActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && isImmersiveFixedEdition) {
             applyEditionWindowChrome()
+            // Fixes Issue #140 (XGIMI H3 / Android 8.0 TV remote completely unresponsive):
+            // Ensure Android ViewRootImpl returns hardware D-pad focus to the Flutter surface!
+            window.decorView.post {
+                val content = findViewById<View>(android.R.id.content)
+                content?.isFocusable = true
+                content?.isFocusableInTouchMode = true
+                content?.requestFocus()
+            }
         }
     }
 
@@ -77,6 +86,11 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         DesktopLyricsOverlayManager.setAppInForeground(applicationContext, true)
+        if (isImmersiveFixedEdition) {
+            window.decorView.post {
+                findViewById<View>(android.R.id.content)?.requestFocus()
+            }
+        }
     }
 
     override fun onPause() {

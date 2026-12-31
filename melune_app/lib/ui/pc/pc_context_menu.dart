@@ -9,11 +9,11 @@ import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/add_to_playlist_sheet.dart';
 import 'package:melune_v3/ui/sheets/lyric_poster_sheet.dart';
 import 'package:melune_v3/ui/sheets/unblock_source_sheet.dart';
-import 'package:prism_ui/prism_ui.dart';
 
 /// Builds a rich desktop right-click context menu for any track,
 /// keeping `解灰换源` & `下载` strictly plugin-gated (matching Part A3!).
@@ -184,32 +184,25 @@ class PcContextMenuOverlay extends StatelessWidget {
                 child: menuBody,
               ),
             ),
-            child: LiquidGlass(
-              style: AppleGlass.dockOf(context),
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                decoration: BoxDecoration(
-                  color: dark
-                      ? const Color(0xCC151822)
-                      : const Color(0xE2FFFFFF),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: dark
-                        ? const Color(0x32FFFFFF)
-                        : const Color(0x20000000),
-                    width: 0.8,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF000000)
-                          .withValues(alpha: dark ? 0.48 : 0.16),
-                      blurRadius: 30,
-                      offset: const Offset(0, 14),
-                    ),
-                  ],
+            child: PcGlassSurface(
+              borderRadius: 16,
+              blurSigma: 14,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              backgroundColor: dark
+                  ? const Color(0xD2151822)
+                  : const Color(0xE8FFFFFF),
+              borderColor: dark
+                  ? const Color(0x32FFFFFF)
+                  : const Color(0x20000000),
+              shadows: [
+                BoxShadow(
+                  color: const Color(0xFF000000)
+                      .withValues(alpha: dark ? 0.48 : 0.16),
+                  blurRadius: 30,
+                  offset: const Offset(0, 14),
                 ),
-                child: Column(
+              ],
+              child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -267,7 +260,6 @@ class PcContextMenuOverlay extends StatelessWidget {
               ),
             ),
           ),
-        ),
       ],
     );
   }

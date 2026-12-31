@@ -591,18 +591,22 @@ internal class ChunkedRangeDataSource(
 private class SchemeRoutingDataSource(
     private val localFactory: () -> DataSource,
     private val lanFactory: () -> DataSource,
+    private val directRemoteFactory: () -> DataSource,
     private val remoteFactory: () -> DataSource,
+    private val bypassCacheCheck: () -> Boolean,
 ) : DataSource {
     private val transferListeners = ArrayList<TransferListener>()
     private var activeDelegate: DataSource? = null
     private var localSource: DataSource? = null
     private var lanSource: DataSource? = null
+    private var directRemoteSource: DataSource? = null
     private var remoteSource: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
         transferListeners.add(transferListener)
         localSource?.addTransferListener(transferListener)
         lanSource?.addTransferListener(transferListener)
+        directRemoteSource?.addTransferListener(transferListener)
         remoteSource?.addTransferListener(transferListener)
     }
 
@@ -616,6 +620,11 @@ private class SchemeRoutingDataSource(
             lanSource ?: lanFactory().also { src ->
                 transferListeners.forEach { src.addTransferListener(it) }
                 lanSource = src
+            }
+        } else if (bypassCacheCheck()) {
+            directRemoteSource ?: directRemoteFactory().also { src ->
+                transferListeners.forEach { src.addTransferListener(it) }
+                directRemoteSource = src
             }
         } else {
             remoteSource ?: remoteFactory().also { src ->
@@ -1379,9 +1388,15 @@ class EchoPlaybackService : MediaLibraryService() {
             )
             if (snap == latestAudioSpec) return
             latestAudioSpec = snap
-            if (exclusiveAudioEnabled && sampleRate > 0 && sampleRate != lastExclusiveTargetSampleRate) {
+            val specChangedForExclusive =
+                sampleRate > 0 &&
+                    (sampleRate != lastExclusiveTargetSampleRate ||
+                        bitDepth != lastExclusiveTargetBitDepth)
+            if (exclusiveAudioEnabled && specChangedForExclusive) {
                 lastExclusiveTargetSampleRate = sampleRate
-                applyExclusiveAudioRoute(rebindAudioTrack = false)
+                lastExclusiveTargetBitDepth = bitDepth
+                // Re-negotiate Android 14+ Bit-Perfect format & rebind AudioTrack on SR/bit-depth change (#148)
+                applyExclusiveAudioRoute(rebindAudioTrack = true)
             }
             bridgeListener?.onAudioSpec(
                 codec = snap.codec,
@@ -1589,6 +1604,7 @@ class EchoPlaybackService : MediaLibraryService() {
     @Volatile private var exclusiveIsUsbDevice: Boolean = false
     @Volatile private var exclusiveFallbackReason: String? = null
     @Volatile private var lastExclusiveTargetSampleRate: Int = 0
+    @Volatile private var lastExclusiveTargetBitDepth: Int = 0
     private var pinnedBitPerfectUsbDevice: AudioDeviceInfo? = null
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -1604,6 +1620,7 @@ class EchoPlaybackService : MediaLibraryService() {
             am: AudioManager,
             device: AudioDeviceInfo,
             desiredSampleRate: Int,
+            desiredBitDepth: Int = 16,
         ): BitPerfectResult {
             return try {
                 val attrs = android.media.AudioAttributes.Builder()
@@ -1620,12 +1637,33 @@ class EchoPlaybackService : MediaLibraryService() {
                         reason = "当前 USB DAC 驱动未声明 Bit-Perfect 通道，已启用定向直通并旁路内置 DSP",
                     )
                 }
-                fun encodingRank(enc: Int): Int = when (enc) {
-                    AudioFormat.ENCODING_PCM_32BIT -> 5
-                    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 4
-                    AudioFormat.ENCODING_PCM_FLOAT -> 3
-                    AudioFormat.ENCODING_PCM_16BIT -> 2
-                    else -> 1
+                // Match ExoPlayer's actual DefaultAudioSink PCM format (float disabled -> 16-bit or 24-bit packed)!
+                // Blindly picking PCM_32BIT/384kHz causes Android 14/15/16 AudioFlinger to silently reject
+                // Bit-Perfect and fall back to the 48kHz shared mixer (Fixes Issue #148 on HyperOS 4!).
+                val wantHiResBits = desiredBitDepth >= 24
+                fun encodingRank(enc: Int): Int = if (wantHiResBits) {
+                    when (enc) {
+                        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 6
+                        AudioFormat.ENCODING_PCM_32BIT -> 5
+                        AudioFormat.ENCODING_PCM_16BIT -> 4
+                        AudioFormat.ENCODING_PCM_FLOAT -> 2
+                        else -> 1
+                    }
+                } else {
+                    when (enc) {
+                        AudioFormat.ENCODING_PCM_16BIT -> 6
+                        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 4
+                        AudioFormat.ENCODING_PCM_32BIT -> 3
+                        AudioFormat.ENCODING_PCM_FLOAT -> 2
+                        else -> 1
+                    }
+                }
+                fun sampleRateRank(sr: Int): Int = when {
+                    desiredSampleRate > 0 && sr == desiredSampleRate -> 4
+                    desiredSampleRate > 0 && sr == desiredSampleRate * 2 -> 3
+                    desiredSampleRate > 0 && sr % desiredSampleRate == 0 -> 2
+                    sr == 48000 || sr == 44100 -> 1
+                    else -> 0
                 }
                 fun bitDepthForEncoding(enc: Int): Int = when (enc) {
                     AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
@@ -1634,9 +1672,9 @@ class EchoPlaybackService : MediaLibraryService() {
                 }
                 val chosen = bitPerfectList.maxWithOrNull(
                     compareBy<AudioMixerAttributes>(
-                        { if (desiredSampleRate > 0 && it.format.sampleRate == desiredSampleRate) 1 else 0 },
+                        { sampleRateRank(it.format.sampleRate) },
                         { encodingRank(it.format.encoding) },
-                        { it.format.sampleRate },
+                        { -kotlin.math.abs(it.format.sampleRate - (if (desiredSampleRate > 0) desiredSampleRate else 48000)) },
                     ),
                 ) ?: bitPerfectList.first()
 
@@ -1733,6 +1771,7 @@ class EchoPlaybackService : MediaLibraryService() {
         val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.also { audioManager = it }
         val usbDevice = findConnectedUsbOutputDevice()
         val desiredSr = latestAudioSpec?.sampleRate?.takeIf { it > 0 } ?: 0
+        val desiredBits = latestAudioSpec?.bitDepth?.takeIf { it > 0 } ?: 16
 
         if (!exclusiveAudioEnabled) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && am != null) {
@@ -1785,7 +1824,7 @@ class EchoPlaybackService : MediaLibraryService() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && am != null) {
-            val res = Android14BitPerfectHelper.tryApply(am, usbDevice, desiredSr)
+            val res = Android14BitPerfectHelper.tryApply(am, usbDevice, desiredSr, desiredBits)
             if (res.ok) {
                 pinnedBitPerfectUsbDevice = usbDevice
                 setAllDecksExclusiveBypass(bypass = true, preferredUsb = usbDevice)
@@ -2890,12 +2929,15 @@ class EchoPlaybackService : MediaLibraryService() {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         audioCacheDataSourceFactory = cacheDataSourceFactory
 
+        audioCacheDisabled = getAudioCacheMaxMb(applicationContext) < 0
         val localDataSourceFactory = DefaultDataSource.Factory(applicationContext)
         val routingDataSourceFactory = DataSource.Factory {
             SchemeRoutingDataSource(
                 localFactory = { localDataSourceFactory.createDataSource() },
                 lanFactory = { LanStreamDataSource() },
+                directRemoteFactory = { perItemUpstreamFactory.createDataSource() },
                 remoteFactory = { cacheDataSourceFactory.createDataSource() },
+                bypassCacheCheck = { audioCacheDisabled },
             )
         }
 
@@ -7637,9 +7679,12 @@ class EchoPlaybackService : MediaLibraryService() {
         @Volatile
         private var sharedCacheEvictor: DynamicLruCacheEvictor? = null
 
+        @Volatile
+        var audioCacheDisabled: Boolean = false
+
         fun sanitizeAudioCacheMaxMb(rawMb: Int): Int {
             return when (rawMb) {
-                0, 500, 1024, 2048, 4096 -> rawMb
+                -1, 0, 500, 1024, 2048, 4096 -> rawMb
                 else -> DEFAULT_AUDIO_CACHE_MAX_MB
             }
         }
@@ -7656,12 +7701,18 @@ class EchoPlaybackService : MediaLibraryService() {
 
         fun setAudioCacheMaxMb(appContext: Context, maxMb: Int): Long {
             val cleanMb = sanitizeAudioCacheMaxMb(maxMb)
+            audioCacheDisabled = cleanMb < 0
             val maxBytes = audioCacheMbToBytes(cleanMb)
             appContext.getSharedPreferences(CACHE_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putInt(KEY_AUDIO_CACHE_MAX_MB, cleanMb)
                 .apply()
-            sharedCacheEvictor?.setMaxBytes(maxBytes, sharedAudioCache)
+            if (cleanMb < 0) {
+                // No-cache mode: bypass CacheDataSource on all upcoming remote streams
+                sharedCacheEvictor?.setMaxBytes(0L, sharedAudioCache)
+            } else {
+                sharedCacheEvictor?.setMaxBytes(maxBytes, sharedAudioCache)
+            }
             return maxBytes
         }
 

@@ -75,7 +75,14 @@ class MeluneAppState extends ChangeNotifier {
   bool liveLyricPreferTitle = true;
   bool bluetoothCarLyrics = true;
   bool autoLandscapeNowPlaying = true;
-  int audioCacheMaxMb = 2048; // 500 | 1024 | 2048 | 4096 | 0
+  int audioCacheMaxMb = 2048; // -1 (no-cache) | 500 | 1024 | 2048 | 4096 | 0 (unlimited)
+  List<String> homeShortcutOrder = const [
+    'builtin:connect',
+    'builtin:audio_fx',
+    'builtin:lyric_workshop',
+    'builtin:replay',
+  ];
+  Set<String> hiddenHomeShortcuts = <String>{};
   String updateChannel = 'beta'; // 'stable' | 'beta'
   String updateMirrorMode = 'auto'; // 'auto' | 'direct'
   bool autoCheckUpdate = true;
@@ -845,6 +852,7 @@ class MeluneAppState extends ChangeNotifier {
       notifyListeners();
     }));
     unawaited(MeluneNativePlayer.instance.setOutputGainDb(outputGainDb));
+    unawaited(MeluneNativePlayer.instance.setAudioCacheMaxMb(audioCacheMaxMb));
     unawaited(MeluneNativePlayer.instance.setIgnoreBriefAudioFocusLoss(ignoreBriefFocusLoss));
     if (exclusiveAudioMode) {
       unawaited(MeluneNativePlayer.instance.setExclusiveAudioMode(true).then((s) {
@@ -958,6 +966,14 @@ class MeluneAppState extends ChangeNotifier {
       bluetoothCarLyrics = prefs.getBool('v3.btCarLyrics') ?? true;
       autoLandscapeNowPlaying = prefs.getBool('v3.autoLandscape') ?? true;
       audioCacheMaxMb = prefs.getInt('v3.audioCacheMaxMb') ?? 2048;
+      final savedOrder = prefs.getStringList('v3.homeShortcutOrder');
+      if (savedOrder != null && savedOrder.isNotEmpty) {
+        homeShortcutOrder = List<String>.from(savedOrder);
+      }
+      final savedHidden = prefs.getStringList('v3.homeShortcutHidden');
+      if (savedHidden != null) {
+        hiddenHomeShortcuts = savedHidden.toSet();
+      }
       updateChannel = prefs.getString('v3.updateChannel') ?? 'beta';
       updateMirrorMode = prefs.getString('v3.updateMirrorMode') ?? 'auto';
       autoCheckUpdate = prefs.getBool('v3.autoCheckUpdate') ?? true;
@@ -1958,6 +1974,62 @@ class MeluneAppState extends ChangeNotifier {
     if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
     await MeluneNativePlayer.instance.setAudioCacheMaxMb(mb);
     _savePref((p) => p.setInt('v3.audioCacheMaxMb', mb));
+    notifyListeners();
+  }
+
+  /// Resolves ordered Home Quick Hub & Extension card IDs (Issue #149).
+  List<String> resolvedHomeShortcutIds(List<String> allAvailableIds) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final id in homeShortcutOrder) {
+      if (allAvailableIds.contains(id) && seen.add(id)) {
+        out.add(id);
+      }
+    }
+    for (final id in allAvailableIds) {
+      if (seen.add(id)) out.add(id);
+    }
+    return out;
+  }
+
+  void moveHomeShortcut(String id, int delta, List<String> allAvailableIds) {
+    final ordered = resolvedHomeShortcutIds(allAvailableIds);
+    final idx = ordered.indexOf(id);
+    if (idx < 0) return;
+    final nextIdx = (idx + delta).clamp(0, ordered.length - 1);
+    if (nextIdx == idx) return;
+    final item = ordered.removeAt(idx);
+    ordered.insert(nextIdx, item);
+    homeShortcutOrder = ordered;
+    if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
+    _savePref((p) => p.setStringList('v3.homeShortcutOrder', ordered));
+    notifyListeners();
+  }
+
+  void toggleHomeShortcutVisible(String id) {
+    final next = Set<String>.from(hiddenHomeShortcuts);
+    if (!next.add(id)) {
+      next.remove(id);
+    }
+    hiddenHomeShortcuts = next;
+    if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
+    _savePref((p) => p.setStringList('v3.homeShortcutHidden', next.toList()));
+    notifyListeners();
+  }
+
+  void resetHomeShortcuts() {
+    homeShortcutOrder = const [
+      'builtin:connect',
+      'builtin:audio_fx',
+      'builtin:lyric_workshop',
+      'builtin:replay',
+    ];
+    hiddenHomeShortcuts = <String>{};
+    if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
+    _savePref((p) async {
+      await p.remove('v3.homeShortcutOrder');
+      await p.remove('v3.homeShortcutHidden');
+    });
     notifyListeners();
   }
 

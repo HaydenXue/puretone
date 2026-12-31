@@ -10,6 +10,7 @@ import 'package:melune_v3/services/i18n/melune_i18n.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/shell/car_shell.dart';
 import 'package:melune_v3/ui/shell/desktop_shell.dart';
@@ -217,8 +218,10 @@ class _MeluneV3AppState extends State<MeluneV3App> {
   Widget build(BuildContext context) {
     final isDesktopOs =
         !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-    final resolvedQuality = isDesktopOs
-        ? LiquidGlassQuality.standard
+    // Disable full-screen synchronous `LiquidGlassHost` capture (`picture.toImageSync`)
+    // on Windows/macOS/Linux Skia OpenGL so PC animations & scrolling stay locked at 60/120fps!
+    final LiquidGlassQuality? resolvedQuality = isDesktopOs
+        ? null
         : (_cachedGlassPreset == GlassPreset.off
             ? LiquidGlassQuality.standard
             : (_cachedGlassPreset == GlassPreset.crystal ||
@@ -267,27 +270,47 @@ class _MeluneV3AppState extends State<MeluneV3App> {
                       top: MediaQuery.paddingOf(ctx).top + 14,
                       child: IgnorePointer(
                         child: Center(
-                          child: LiquidGlass(
-                            style: AppleGlass.droplet(cs, _cachedGlassPreset),
-                            borderRadius: BorderRadius.circular(999),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 10,
-                              ),
-                              child: Text(
-                                msg,
-                                maxLines: 2,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  decoration: TextDecoration.none,
-                                  color: ApplePalette.label(ctx),
+                          child: isDesktopOs
+                              ? PcGlassSurface(
+                                  borderRadius: 999,
+                                  blurSigma: 12,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                    vertical: 10,
+                                  ),
+                                  child: Text(
+                                    msg,
+                                    maxLines: 2,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      decoration: TextDecoration.none,
+                                      color: ApplePalette.label(ctx),
+                                    ),
+                                  ),
+                                )
+                              : LiquidGlass(
+                                  style: AppleGlass.droplet(cs, _cachedGlassPreset),
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                      vertical: 10,
+                                    ),
+                                    child: Text(
+                                      msg,
+                                      maxLines: 2,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        decoration: TextDecoration.none,
+                                        color: ApplePalette.label(ctx),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
                         ),
                       ),
                     );
@@ -321,7 +344,7 @@ class _AdaptiveMeluneRoot extends StatelessWidget {
     return switch (edition) {
       MeluneEdition.tv => MeluneTvShell(autoStartHost: autoStartServices),
       MeluneEdition.car => const MeluneCarShell(),
-      MeluneEdition.desktop => const MelunePcShell(),
+      MeluneEdition.desktop => MelunePcShell(autoStartServices: autoStartServices),
       MeluneEdition.tablet => const MeluneDesktopShell(),
       MeluneEdition.mobile => const MeluneShell(),
     };

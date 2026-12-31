@@ -550,7 +550,7 @@ void main() {
       showLyricWorkshopSheet(hostCtx);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
-      expect(find.text('歌词工坊'), findsOneWidget);
+      expect(find.text('歌词工坊'), findsWidgets);
       expect(find.textContaining('多源歌词引擎'), findsNothing);
     },
   );

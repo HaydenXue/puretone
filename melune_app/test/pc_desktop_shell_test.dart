@@ -13,6 +13,7 @@ import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/now_playing/cover_studio_stage.dart';
 import 'package:melune_v3/ui/now_playing/now_playing_stage.dart';
+import 'package:melune_v3/ui/pages/home_page.dart';
 import 'package:melune_v3/ui/pc/pc_shell.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/output_device_hub_sheet.dart';
@@ -303,7 +304,13 @@ Future<void> _captureBoundaryPng(
 
 void main() {
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    MeluneConnectService.disableAutoStartInTests = true;
+    SharedPreferences.setMockInitialValues({
+      'v3.connect.hostAutoStart': false,
+    });
+  });
+  tearDown(() {
+    MeluneConnectService.disableAutoStartInTests = false;
   });
 
   testWidgets('Edition split isolates PC Desktop (MelunePcShell) from Tablet (MeluneDesktopShell)', (tester) async {
@@ -355,7 +362,7 @@ void main() {
     addTearDown(pc.dispose);
 
     await tester.pumpWidget(
-      _wrapHarness(app: app, child: MelunePcShell(initialState: pc), boundaryKey: key),
+      _wrapHarness(app: app, child: MelunePcShell(initialState: pc, autoStartServices: false), boundaryKey: key),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 260));
@@ -468,7 +475,7 @@ void main() {
     addTearDown(pcDark.dispose);
 
     await tester.pumpWidget(
-      _wrapHarness(app: appDark, child: MelunePcShell(initialState: pcDark), boundaryKey: keyDark),
+      _wrapHarness(app: appDark, child: MelunePcShell(initialState: pcDark, autoStartServices: false), boundaryKey: keyDark),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
@@ -498,7 +505,7 @@ void main() {
     addTearDown(pcLight.dispose);
 
     await tester.pumpWidget(
-      _wrapHarness(app: appLight, child: MelunePcShell(initialState: pcLight), boundaryKey: keyLight),
+      _wrapHarness(app: appLight, child: MelunePcShell(initialState: pcLight, autoStartServices: false), boundaryKey: keyLight),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
@@ -535,8 +542,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 420));
     await _captureBoundaryPng(tester, keyVinyl, 'r2_stage_vinyl_sleeve.png');
 
-    // 7. Stage Mode: 3D Acrylic CD Jewel Case Cover Flow (1138x640)
+    // 7. Stage Mode: 1:1 Coda 3D Cover Flow w/ Symmetric Wings & Mirror Floor (1138x640)
     tester.view.physicalSize = const Size(1138, 640);
+    appDark.currentIndex = 2;
     final keyCd = GlobalKey();
     await tester.pumpWidget(
       _wrapHarness(
@@ -549,9 +557,11 @@ void main() {
         boundaryKey: keyCd,
       ),
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 360));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
     await _captureBoundaryPng(tester, keyCd, 'r2_stage_cd_flow.png');
+    appDark.currentIndex = 0;
 
     // 8. Stage Mode: Mechanical Split-Flap Flip Clock (1138x640)
     final keyClock = GlobalKey();
@@ -569,6 +579,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 360));
     await _captureBoundaryPng(tester, keyClock, 'r2_stage_flip_clock.png');
+    await tester.tap(find.byKey(const ValueKey('clock_theme_cycle_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    await _captureBoundaryPng(tester, keyClock, 'r3_stage_clock_standby.png');
 
     // 8b. Stage Mode: 3-Lane Parallax Gallery Wall (1138x640)
     final keyWall = GlobalKey();
@@ -666,5 +680,45 @@ void main() {
     }
     expect(find.byKey(const ValueKey('connect_remote_scrubber')), findsOneWidget);
     await _captureBoundaryPng(tester, keyConn, 'r2_connect_remote.png');
+    connect.remoteIp = '';
+    connect.remoteToken = '';
+    connect.remoteOnline = false;
+    connect.remoteSnapshot = const {};
+    await tester.runAsync(() => MeluneConnectService.instance.stopHost(appLight));
+
+    // 12. Round 3 PC Reduced Transparency Dock & Home (1360x840)
+    tester.view.physicalSize = const Size(1360, 840);
+    final appReduced = _buildSeededApp(theme: ThemeMode.light)..glassPreset = GlassPreset.off;
+    final pcReduced = PcWorkspaceState();
+    final keyReduced = GlobalKey();
+    addTearDown(appReduced.dispose);
+    addTearDown(pcReduced.dispose);
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appReduced,
+        child: MelunePcShell(initialState: pcReduced, autoStartServices: false),
+        boundaryKey: keyReduced,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _captureBoundaryPng(tester, keyReduced, 'r3_pc_reduced_transparency.png');
+
+    // 13. Round 3 Mobile Home Dual-Column Customizable Quick Hub (412x915)
+    tester.view.physicalSize = const Size(412, 915);
+    final keyMobileHome = GlobalKey();
+    await tester.pumpWidget(
+      _wrapHarness(
+        app: appDark,
+        child: Surface(
+          color: const Color(0xFF000000),
+          child: HomePage(bottomInset: 110, onJumpToBrowse: () {}),
+        ),
+        boundaryKey: keyMobileHome,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await _captureBoundaryPng(tester, keyMobileHome, 'r3_mobile_home_hub.png');
   });
 }

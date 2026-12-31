@@ -1,6 +1,9 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:prism_ui/prism_ui.dart';
 
@@ -41,7 +44,25 @@ class PcPrismTokens {
   final double dockGlowAlphaDark;
   final double dockGlowAlphaLight;
 
-  static PcPrismTokens resolve(ColorStyle style) {
+  static PcPrismTokens resolve(ColorStyle style, {bool reducedTransparency = false}) {
+    if (reducedTransparency) {
+      return const PcPrismTokens(
+        frameAlphaDark: 0.22,
+        frameAlphaLight: 0.14,
+        sidebarBgDark: Color(0xF511141E),
+        sidebarBgLight: Color(0xFAFAFBFD),
+        canvasBgDark: Color(0xF70F121A),
+        canvasBgLight: Color(0xFCFFFFFF),
+        inspectorBgDark: Color(0xF511141E),
+        inspectorBgLight: Color(0xFAFAFBFD),
+        topWashAlphaDark: 0.22,
+        topWashAlphaLight: 0.14,
+        inspectorWashAlphaDark: 0.24,
+        inspectorWashAlphaLight: 0.14,
+        dockGlowAlphaDark: 0.18,
+        dockGlowAlphaLight: 0.10,
+      );
+    }
     switch (style) {
       case ColorStyle.vivid:
         return const PcPrismTokens(
@@ -116,6 +137,114 @@ class PcPrismTokens {
 }
 
 enum PcPrismWashSurface { frame, canvas, inspector, dock }
+
+/// Zero-`toImageSync` 120fps Desktop Glass Container (`PcGlassSurface`):
+/// - Avoids `prism_ui` `LiquidGlassHost` full-window synchronous capture on Windows Skia OpenGL!
+/// - When transparency is active and `blurSigma > 0`, applies a tightly clipped local
+///   `RepaintBoundary` + native `BackdropFilter` with specular meniscus rim.
+/// - When Reduced Transparency (`GlassPreset.off`) is enabled or `blurSigma == 0`, renders
+///   crisp opaque-frosted optical gradients at 0.0ms blur cost.
+class PcGlassSurface extends StatelessWidget {
+  const PcGlassSurface({
+    super.key,
+    required this.child,
+    this.borderRadius = 20,
+    this.blurSigma = 14,
+    this.padding,
+    this.backgroundColor,
+    this.borderColor,
+    this.shadows,
+    this.showSpecularRim = true,
+  });
+
+  final Widget child;
+  final double borderRadius;
+  final double blurSigma;
+  final EdgeInsetsGeometry? padding;
+  final Color? backgroundColor;
+  final Color? borderColor;
+  final List<BoxShadow>? shadows;
+  final bool showSpecularRim;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = MeluneAppScope.maybeOf(context);
+    final dark = ApplePalette.isDark(context);
+    final reduced = app?.glassPreset == GlassPreset.off;
+    final effectiveBlur = reduced ? 0.0 : blurSigma;
+    final radius = BorderRadius.circular(borderRadius);
+
+    final bg = backgroundColor ??
+        (reduced
+            ? (dark ? const Color(0xF5151822) : const Color(0xFAFFFFFF))
+            : (dark ? const Color(0xBA141824) : const Color(0xCCFFFFFF)));
+    final border = borderColor ??
+        (dark
+            ? (reduced ? const Color(0x38FFFFFF) : const Color(0x36FFFFFF))
+            : (reduced ? const Color(0x280B0D14) : const Color(0x88FFFFFF)));
+
+    Widget content = DecoratedBox(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: radius,
+        border: Border.all(color: border, width: 0.9),
+        gradient: showSpecularRim && !reduced
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.28, 1.0],
+                colors: dark
+                    ? [
+                        bg.withValues(alpha: (bg.a + 0.08).clamp(0.0, 1.0)),
+                        bg,
+                        bg.withValues(alpha: (bg.a + 0.05).clamp(0.0, 1.0)),
+                      ]
+                    : [
+                        bg.withValues(alpha: (bg.a + 0.08).clamp(0.0, 1.0)),
+                        bg,
+                        bg.withValues(alpha: (bg.a - 0.04).clamp(0.0, 1.0)),
+                      ],
+              )
+            : null,
+      ),
+      child: padding != null ? Padding(padding: padding!, child: child) : child,
+    );
+
+    if (effectiveBlur > 0.5) {
+      content = ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: effectiveBlur,
+            sigmaY: effectiveBlur,
+            tileMode: TileMode.clamp,
+          ),
+          child: content,
+        ),
+      );
+    } else {
+      content = ClipRRect(borderRadius: radius, child: content);
+    }
+
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: shadows ??
+              [
+                BoxShadow(
+                  color: const Color(0xFF000000)
+                      .withValues(alpha: dark ? 0.44 : 0.13),
+                  blurRadius: 26,
+                  offset: const Offset(0, 12),
+                ),
+              ],
+        ),
+        child: content,
+      ),
+    );
+  }
+}
 
 /// Smoothly color-morphing multi-radial album ambient wash matching original MELUNE PC.
 class PcPrismWashLayer extends StatelessWidget {

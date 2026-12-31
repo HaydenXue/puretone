@@ -16,6 +16,10 @@ class MeluneConnectService extends ChangeNotifier {
   MeluneConnectService._();
   static final MeluneConnectService instance = MeluneConnectService._();
 
+  /// Prevents widget tests running on Desktop OS from binding real LAN sockets /
+  /// FakeAsync beacon timers when opening Connect / Output Hub sheets.
+  static bool disableAutoStartInTests = false;
+
   static const _prefsPairedKey = 'v3.connect.pairedPeer.v1';
   static const _prefsHostAutoStartKey = 'v3.connect.hostAutoStart.v1';
   static const _prefsClientDeviceIdKey = 'v3.connect.clientDeviceId.v1';
@@ -109,7 +113,7 @@ class MeluneConnectService extends ChangeNotifier {
     if (hostRunning) {
       await syncAccountSecret(app.account?.userid);
     }
-    if (autoResume && !hostRunning) {
+    if (autoResume && !hostRunning && !disableAutoStartInTests) {
       final isAlwaysHostFormFactor = MeluneEditionConfig.isCompiledTv ||
           MeluneEditionConfig.isCompiledCar ||
           Platform.isWindows ||
@@ -124,7 +128,7 @@ class MeluneConnectService extends ChangeNotifier {
         await startHost(app, silent: true);
       }
     }
-    if (hostRunning || hasPairedRemote) {
+    if (!disableAutoStartInTests && (hostRunning || hasPairedRemote)) {
       _ensurePolling();
       if (hasPairedRemote) {
         unawaited(refreshRemoteSnapshot(silent: true));
@@ -307,6 +311,7 @@ class MeluneConnectService extends ChangeNotifier {
   /// enabling bidirectional discovery AND allowing PC -> Phone outbound pairing even before
   /// Windows Defender inbound firewall rules are added!
   Future<void> ensureHostReadyForDiscovery(MeluneAppState app) async {
+    if (disableAutoStartInTests) return;
     await bindApp(app);
     if (!hostRunning) {
       await startHost(app, silent: true);

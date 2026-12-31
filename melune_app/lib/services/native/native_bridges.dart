@@ -751,6 +751,9 @@ class MeluneNativeSystem {
   Future<({bool cancelled, String name, String text, String error})> pickFileText({
     List<String>? extensions,
   }) async {
+    if (!kIsWeb && Platform.isWindows) {
+      return DesktopWindowBridge.instance.pickFileText(extensions: extensions);
+    }
     try {
       final res = await _channel.invokeMethod<Map<Object?, Object?>>(
         'pickFileText',

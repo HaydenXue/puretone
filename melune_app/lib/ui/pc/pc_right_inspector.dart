@@ -127,7 +127,10 @@ class _PcRightInspectorState extends State<PcRightInspector> {
     _syncTrackFeeds(app);
 
     final tabIndex = widget.pc.inspectorTab.index;
-    final prismTokens = PcPrismTokens.resolve(app.colorStyle);
+    final prismTokens = PcPrismTokens.resolve(
+      app.colorStyle,
+      reducedTransparency: app.glassPreset == GlassPreset.off,
+    );
     final ambientOn =
         app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
 

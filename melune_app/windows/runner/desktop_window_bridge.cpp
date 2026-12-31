@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <fstream>
 #include <optional>
 #include <string>
 
@@ -328,6 +329,12 @@ void DesktopWindowBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "pickFileText") {
+    const flutter::EncodableMap response = PickFileText();
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
   if (method == "openExternalUrl") {
     const std::string url = GetStringArg(args, "url");
     const bool opened = OpenExternalUrl(url);
@@ -425,6 +432,92 @@ flutter::EncodableMap DesktopWindowBridge::PickFolder() {
       flutter::EncodableValue(path_utf8);
   response[flutter::EncodableValue("label")] =
       flutter::EncodableValue(label_utf8);
+  return response;
+}
+
+flutter::EncodableMap DesktopWindowBridge::PickFileText() {
+  bool cancelled = true;
+  std::string name_utf8;
+  std::string text_utf8;
+  std::string error_utf8;
+
+  IFileOpenDialog* dialog = nullptr;
+  HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  if (SUCCEEDED(hr) && dialog != nullptr) {
+    DWORD options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+      dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
+                         FOS_PATHMUSTEXIST);
+    }
+    // Select MELUNE plugin package or script file
+    dialog->SetTitle(L"\u9009\u62E9\u5F25\u97F3\u63D2\u4EF6\u5305\u6216\u811A\u672C\u6587\u4EF6");
+    static const COMDLG_FILTERSPEC kFilters[] = {
+        {L"MELUNE Plugin (*.melune;*.json;*.js;*.txt)",
+         L"*.melune;*.json;*.js;*.txt"},
+        {L"All Files (*.*)", L"*.*"},
+    };
+    dialog->SetFileTypes(2, kFilters);
+    dialog->SetFileTypeIndex(1);
+
+    hr = dialog->Show(window_ != nullptr ? window_->GetHandle() : nullptr);
+    if (SUCCEEDED(hr)) {
+      IShellItem* item = nullptr;
+      if (SUCCEEDED(dialog->GetResult(&item)) && item != nullptr) {
+        PWSTR file_path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
+            file_path != nullptr) {
+          PWSTR display_name = nullptr;
+          if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY,
+                                             &display_name)) &&
+              display_name != nullptr) {
+            name_utf8 = Utf8FromUtf16(display_name);
+            CoTaskMemFree(display_name);
+          }
+
+          std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
+          if (ifs.is_open()) {
+            const std::streamoff size = ifs.tellg();
+            constexpr std::streamoff kMaxBytes = 8 * 1024 * 1024;
+            if (size >= 0 && size <= kMaxBytes) {
+              ifs.seekg(0, std::ios::beg);
+              text_utf8.resize(static_cast<size_t>(size));
+              if (size > 0) {
+                ifs.read(text_utf8.data(), size);
+              }
+              // Strip optional UTF-8 BOM
+              if (text_utf8.size() >= 3 &&
+                  static_cast<unsigned char>(text_utf8[0]) == 0xEF &&
+                  static_cast<unsigned char>(text_utf8[1]) == 0xBB &&
+                  static_cast<unsigned char>(text_utf8[2]) == 0xBF) {
+                text_utf8.erase(0, 3);
+              }
+              cancelled = false;
+            } else {
+              error_utf8 = "File exceeds 8 MB limit";
+            }
+          } else {
+            error_utf8 = "Unable to open selected file";
+          }
+          CoTaskMemFree(file_path);
+        }
+        item->Release();
+      }
+    }
+    dialog->Release();
+  } else {
+    error_utf8 = "Failed to initialize native file picker";
+  }
+
+  flutter::EncodableMap response;
+  response[flutter::EncodableValue("cancelled")] =
+      flutter::EncodableValue(cancelled);
+  response[flutter::EncodableValue("name")] =
+      flutter::EncodableValue(name_utf8);
+  response[flutter::EncodableValue("text")] =
+      flutter::EncodableValue(text_utf8);
+  response[flutter::EncodableValue("error")] =
+      flutter::EncodableValue(error_utf8);
   return response;
 }
 
