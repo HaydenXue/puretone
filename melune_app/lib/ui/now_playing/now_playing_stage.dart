@@ -1260,78 +1260,86 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                         color: Color(0xA6FFFFFF),
                       ),
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AppleSpringTap(
-                          onTap: () => showAudioEffectSheet(context),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0x28FFFFFF),
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Text(
-                              app.audioSpec.displayLabel.isNotEmpty
-                                  ? app.audioSpec.displayLabel
-                                  : app.activeQuality.label,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.2,
-                                color: Color(0xF0FFFFFF),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: AppleSpringTap(
+                              onTap: () => showAudioEffectSheet(context),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x28FFFFFF),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Text(
+                                  app.audioSpec.displayLabel.isNotEmpty
+                                      ? app.audioSpec.displayLabel
+                                      : app.activeQuality.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.2,
+                                    color: Color(0xF0FFFFFF),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        if (hasClimax) ...[
-                          const SizedBox(width: 7),
-                          AppleSpringTap(
-                            onTap: app.jumpToChorus,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          if (hasClimax) ...[
+                            const SizedBox(width: 7),
+                            AppleSpringTap(
+                              onTap: app.jumpToChorus,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: const Color(0x3AFFFFFF),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(CupertinoIcons.sparkles, size: 10.5, color: Colors.white),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      '副歌',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (app.sleepTimerMode != 'off') ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                               decoration: BoxDecoration(
-                                color: const Color(0x3AFFFFFF),
+                                color: const Color(0x33FFFFFF),
                                 borderRadius: BorderRadius.circular(7),
                               ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(CupertinoIcons.sparkles, size: 10.5, color: Colors.white),
-                                  SizedBox(width: 3),
-                                  Text(
-                                    '副歌',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                app.sleepTimerMode == 'track' ? '播完停' : '${app.sleepTimerMode}m',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                        if (app.sleepTimerMode != 'off') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0x33FFFFFF),
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Text(
-                              app.sleepTimerMode == 'track' ? '播完停' : '${app.sleepTimerMode}m',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                      ),
                     ),
+                    const SizedBox(width: 6),
                     Text(
                       '-${formatClockMs((durMs - curPosMs).clamp(0, durMs))}',
                       style: const TextStyle(
