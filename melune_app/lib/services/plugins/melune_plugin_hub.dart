@@ -329,8 +329,9 @@ class MelunePluginHub extends ChangeNotifier {
 
   int panelRefreshTick = 0;
 
-  /// Android ships the headless V8 `MelunePluginJsEngine`; Desktop native JS sandbox lands next cycle.
-  bool get isSandboxAvailable => !kIsWeb && Platform.isAndroid;
+  /// Android runs headless V8 (`MelunePluginJsEngine.kt`); Windows runs native embedded
+  /// QuickJS-ng (`plugin_js_engine.cpp`) on the exact same `melune-ext/v1` channel contract!
+  bool get isSandboxAvailable => !kIsWeb && (Platform.isAndroid || Platform.isWindows);
 
   bool get hasAnyLandscapeStagePlugin =>
       !safeMode && installed.any((p) => p.enabled && p.hasLandscapeStage);

@@ -8,6 +8,7 @@ import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/now_playing/fluid_backdrop.dart';
+import 'package:melune_v3/ui/pc/pc_command_palette.dart';
 import 'package:melune_v3/ui/pc/pc_context_menu.dart';
 import 'package:melune_v3/ui/pc/pc_immersive_stage.dart';
 import 'package:melune_v3/ui/pc/pc_player_dock.dart';
@@ -86,6 +87,7 @@ class _MelunePcShellState extends State<MelunePcShell>
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   final FocusNode _keyboardFocus = FocusNode();
+  final ValueNotifier<Offset?> _pointerGlobal = ValueNotifier<Offset?>(null);
   List<String> _searchSuggestions = const [];
   bool _createPlaylistDialogOpen = false;
   final TextEditingController _newPlaylistCtrl = TextEditingController();
@@ -94,6 +96,8 @@ class _MelunePcShellState extends State<MelunePcShell>
   MeluneAppState? _boundApp;
   String _lastTraySig = '';
   String _lastDesktopLyricLine = '';
+  Timer? _taskbarLyricTicker;
+  String _lastTaskbarSig = '';
 
   @override
   void initState() {
@@ -110,9 +114,11 @@ class _MelunePcShellState extends State<MelunePcShell>
     final bridge = DesktopWindowBridge.instance;
     unawaited(bridge.initialize());
     bridge.onTrayAction = _handleTrayAction;
-    // Pre-compile melune_fluid.frag on GPU & lazily pre-mount hot PcImmersiveStage
-    // so clicking "expand fullscreen" is an instant 0ms GPU layer slide!
+    bridge.taskbarLyricsVisible.addListener(_syncTaskbarLyricsTicker);
+    // Pre-compile fluid + zero-readback PC liquid glass shaders on GPU & lazily pre-mount
+    // hot PcImmersiveStage so clicking expand or popovers is an instant 0ms GPU transition!
     unawaited(MeluneFluidBackdrop.prewarm());
+    unawaited(PcLiquidGlassShader.prewarm());
     if (!_immersiveHotMounted && widget.autoStartServices) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_immersiveHotMounted) {
@@ -218,6 +224,101 @@ class _MelunePcShellState extends State<MelunePcShell>
       );
     }
     _syncDesktopFloatingLyrics();
+    _syncTaskbarLyricsTicker();
+    _pushTaskbarLyricFrame();
+  }
+
+  void _syncTaskbarLyricsTicker() {
+    if (!mounted) return;
+    final bridge = DesktopWindowBridge.instance;
+    final app = _boundApp;
+    final shouldTick = bridge.taskbarLyricsVisible.value &&
+        (app?.isPlaying ?? false) &&
+        widget.autoStartServices;
+    if (shouldTick) {
+      _taskbarLyricTicker ??= Timer.periodic(
+        const Duration(milliseconds: 55),
+        (_) => _pushTaskbarLyricFrame(),
+      );
+    } else {
+      _taskbarLyricTicker?.cancel();
+      _taskbarLyricTicker = null;
+      if (bridge.taskbarLyricsVisible.value) {
+        _pushTaskbarLyricFrame(force: true);
+      }
+    }
+  }
+
+  void _pushTaskbarLyricFrame({bool force = false}) {
+    if (!mounted) return;
+    final bridge = DesktopWindowBridge.instance;
+    if (!bridge.taskbarLyricsVisible.value) return;
+    final app = _boundApp ?? MeluneAppScope.maybeOf(context);
+    if (app == null) return;
+    final song = app.currentSong;
+    final posMs = app.interpolatedPositionMs;
+    final lines = app.lyrics.lines;
+    var primary = app.liveLyricNotifier.value;
+    var sub = song?.artist ?? '';
+    var progress = -1.0;
+
+    if (lines.isNotEmpty) {
+      var activeIdx = -1;
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].startMs <= posMs + 40) {
+          activeIdx = i;
+        } else {
+          break;
+        }
+      }
+      if (activeIdx >= 0) {
+        final l = lines[activeIdx];
+        if (l.text.trim().isNotEmpty) primary = l.text.trim();
+        final tr = (l.translation ?? '').trim();
+        if (app.showTranslation && tr.isNotEmpty) {
+          sub = tr;
+        }
+        final rawDur = l.endMs - l.startMs;
+        final lineDur = rawDur > 0
+            ? rawDur
+            : ((activeIdx + 1 < lines.length)
+                ? (lines[activeIdx + 1].startMs - l.startMs).clamp(600, 12000)
+                : 3500);
+        final words = l.words;
+        if (words != null && words.isNotEmpty) {
+          var filled = 0.0;
+          var totalChars = 0.0;
+          for (final w in words) {
+            final len = w.text.length.clamp(1, 32).toDouble();
+            totalChars += len;
+            if (posMs >= w.startMs + w.durationMs) {
+              filled += len;
+            } else if (posMs > w.startMs && w.durationMs > 0) {
+              filled += len *
+                  ((posMs - w.startMs) / w.durationMs).clamp(0.0, 1.0);
+            }
+          }
+          progress = totalChars > 0 ? (filled / totalChars).clamp(0.0, 1.0) : -1.0;
+        } else if (lineDur > 0) {
+          progress = ((posMs - l.startMs) / lineDur).clamp(0.0, 1.0);
+        }
+      }
+    }
+    if (primary.isEmpty) primary = song?.title ?? '弥音 · MELUNE';
+    final bucket = progress < 0 ? -1 : (progress * 40).round();
+    final sig = '$primary|$sub|$bucket|${app.isPlaying}';
+    if (!force && sig == _lastTaskbarSig) return;
+    _lastTaskbarSig = sig;
+    unawaited(
+      bridge.setTaskbarLyrics(
+        visible: true,
+        line: primary,
+        subLine: sub,
+        progress: progress,
+        isPlaying: app.isPlaying,
+        accentArgb: ApplePalette.accent(context).toARGB32(),
+      ),
+    );
   }
 
   void _syncDesktopFloatingLyrics() {
@@ -250,6 +351,10 @@ class _MelunePcShellState extends State<MelunePcShell>
     if (DesktopWindowBridge.instance.onTrayAction == _handleTrayAction) {
       DesktopWindowBridge.instance.onTrayAction = null;
     }
+    DesktopWindowBridge.instance.taskbarLyricsVisible
+        .removeListener(_syncTaskbarLyricsTicker);
+    _taskbarLyricTicker?.cancel();
+    _pointerGlobal.dispose();
     _pc.removeListener(_onPcChanged);
     _immersiveCtrl.removeStatusListener(_onImmersiveStatusChanged);
     _immersiveCtrl.dispose();
@@ -284,6 +389,10 @@ class _MelunePcShellState extends State<MelunePcShell>
     }
     if (key == LogicalKeyboardKey.f11) {
       unawaited(DesktopWindowBridge.instance.toggleFullscreen());
+      return KeyEventResult.handled;
+    }
+    if (ctrl && key == LogicalKeyboardKey.keyK) {
+      _pc.toggleCommandPalette();
       return KeyEventResult.handled;
     }
     if (ctrl && key == LogicalKeyboardKey.keyF) {
@@ -373,17 +482,34 @@ class _MelunePcShellState extends State<MelunePcShell>
           );
         }
 
-        return Focus(
-          focusNode: _keyboardFocus,
-          autofocus: true,
-          onKeyEvent: _handleKeyEvent,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              _pc.syncViewportWidth(constraints.maxWidth);
+        return PcPointerLightScope(
+          pointerGlobal: _pointerGlobal,
+          child: MouseRegion(
+            onHover: (e) {
+              if (bridge.cursorGlassLightEnabled.value) {
+                _pointerGlobal.value = e.position;
+              }
+            },
+            onExit: (_) => _pointerGlobal.value = null,
+            child: Focus(
+              focusNode: _keyboardFocus,
+              autofocus: true,
+              onKeyEvent: _handleKeyEvent,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  _pc.syncViewportWidth(constraints.maxWidth);
 
-              return Surface(
-                color: unifiedBg,
-                child: Stack(
+                  return ValueListenableBuilder<bool>(
+                    valueListenable: bridge.nativeBackdropApplied,
+                    builder: (_, osBackdropOn, _) => ValueListenableBuilder<String>(
+                      valueListenable: bridge.windowBackdropMode,
+                      builder: (_, _, _) => Surface(
+                        color: osBackdropOn
+                            ? (dark
+                                ? const Color(0x4007090F)
+                                : const Color(0x48EFF3FA))
+                            : unifiedBg,
+                        child: Stack(
                   key: const ValueKey('melune_pc_shell'),
                   fit: StackFit.expand,
                   children: [
@@ -691,13 +817,24 @@ class _MelunePcShellState extends State<MelunePcShell>
                         onDismiss: _pc.closeOverlays,
                       ),
 
+                    // Global Apple Spotlight Liquid Glass Command Palette (`Ctrl+K`)
+                    if (_pc.commandPaletteOpen)
+                      PcCommandPaletteOverlay(
+                        pc: _pc,
+                        onDismiss: () => _pc.setCommandPaletteOpen(false),
+                      ),
+
                     // Compact Glass Create-Playlist Modal
                     if (_createPlaylistDialogOpen)
                       _buildCreatePlaylistModal(context, app, dark, accent),
                   ],
                 ),
-              );
-            },
+              ),
+            ),
+          );
+                },
+              ),
+            ),
           ),
         );
       },
@@ -801,10 +938,18 @@ class _MelunePcShellState extends State<MelunePcShell>
   }
 }
 
-/// Compact Always-on-Top MiniPlayer Window View (`360×104`).
-class _PcMiniPlayerView extends StatelessWidget {
+/// Flagship Always-on-Top Apple Liquid Glass Mini-Player (`360×104`):
+/// Glowing album card + live karaoke lyric line + hover-enhanced glass controls + taskbar lyrics shortcut.
+class _PcMiniPlayerView extends StatefulWidget {
   const _PcMiniPlayerView({required this.onExpand});
   final VoidCallback onExpand;
+
+  @override
+  State<_PcMiniPlayerView> createState() => _PcMiniPlayerViewState();
+}
+
+class _PcMiniPlayerViewState extends State<_PcMiniPlayerView> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
@@ -819,132 +964,197 @@ class _PcMiniPlayerView extends StatelessWidget {
         ? app.fluidColors.first
         : accent;
 
-    return GestureDetector(
+    return MouseRegion(
       key: const ValueKey('pc_mini_player_view'),
-      behavior: HitTestBehavior.opaque,
-      onPanStart: (_) => unawaited(bridge.startDrag()),
-      onDoubleTap: onExpand,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
       child: Surface(
-        color: dark ? const Color(0xFF0D1018) : const Color(0xFFF6F8FC),
-        child: Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                haloColor.withValues(alpha: dark ? 0.24 : 0.12),
-                dark ? const Color(0xFF0D1018) : const Color(0xFFF6F8FC),
-              ],
-            ),
-            border: Border.all(
-              color: AppleSurfaceTokens.softBorder(context),
-              width: 0.9,
-            ),
-          ),
+        color: dark ? const Color(0xFF0A0D15) : const Color(0xFFF2F5FB),
+        child: PcGlassSurface(
+          borderRadius: 16,
+          blurSigma: 0,
+          backgroundColor: dark
+              ? Color.alphaBlend(
+                  haloColor.withValues(alpha: 0.22),
+                  const Color(0xEE0E121D),
+                )
+              : Color.alphaBlend(
+                  haloColor.withValues(alpha: 0.12),
+                  const Color(0xF5FFFFFF),
+                ),
+          borderColor: dark
+              ? const Color(0x34FFFFFF)
+              : const Color(0xAAFFFFFF),
           child: Stack(
             children: [
+              // Sibling drag/double-tap background so mini-player buttons fire in 0ms!
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) => unawaited(bridge.startDrag()),
+                  onDoubleTap: widget.onExpand,
+                ),
+              ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 10, 12),
-                child: Row(
-                  children: [
-                    MeluneArtwork(
-                      url: app.activeDisplayCoverUrl,
-                      size: 54,
-                      radius: 11,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            song?.title ?? '弥音 · MELUNE',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: ApplePalette.label(context),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 10, 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: haloColor.withValues(alpha: dark ? 0.42 : 0.22),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          ValueListenableBuilder<String>(
-                            valueListenable: app.liveLyricNotifier,
-                            builder: (_, lyric, _) => Text(
-                              lyric.isNotEmpty
-                                  ? lyric
-                                  : (song?.artist ?? '等待播放'),
+                          ],
+                        ),
+                        child: MeluneArtwork(
+                          url: app.activeDisplayCoverUrl,
+                          size: 56,
+                          radius: 12,
+                        ),
+                      ),
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              song?.title ?? '弥音 · MELUNE',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 11.5,
-                                color: lyric.isNotEmpty
-                                    ? accent
-                                    : ApplePalette.secondaryLabel(context),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: ApplePalette.label(context),
                               ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 3),
+                            ValueListenableBuilder<String>(
+                              valueListenable: app.liveLyricNotifier,
+                              builder: (_, lyric, _) => AnimatedSwitcher(
+                                duration: PcPrismMotion.route,
+                                child: Align(
+                                  key: ValueKey(
+                                    lyric.isNotEmpty
+                                        ? lyric
+                                        : (song?.artist ?? ''),
+                                  ),
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    lyric.isNotEmpty
+                                        ? lyric
+                                        : (song?.artist ?? '等待播放'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: lyric.isNotEmpty
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: lyric.isNotEmpty
+                                          ? accent
+                                          : ApplePalette.secondaryLabel(context),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    AppleGlassCircleButton(
-                      icon: CupertinoIcons.backward_fill,
-                      size: 28,
-                      iconSize: 12.5,
-                      onTap: app.previousTrack,
-                    ),
-                    const SizedBox(width: 5),
-                    AppleGlassCircleButton(
-                      icon: app.isPlaying
-                          ? CupertinoIcons.pause_fill
-                          : CupertinoIcons.play_fill,
-                      size: 34,
-                      iconSize: 15,
-                      active: true,
-                      onTap: app.togglePlay,
-                    ),
-                    const SizedBox(width: 5),
-                    AppleGlassCircleButton(
-                      icon: CupertinoIcons.forward_fill,
-                      size: 28,
-                      iconSize: 12.5,
-                      onTap: app.nextTrack,
-                    ),
-                    const SizedBox(width: 5),
-                    AppleGlassCircleButton(
-                      key: const ValueKey('pc_mini_expand_btn'),
-                      icon: CupertinoIcons.arrow_up_left_arrow_down_right,
-                      size: 28,
-                      iconSize: 12.5,
-                      onTap: onExpand,
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      AnimatedOpacity(
+                        opacity: _hovered ? 1.0 : 0.86,
+                        duration: PcPrismMotion.micro,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ValueListenableBuilder<bool>(
+                              valueListenable: bridge.taskbarLyricsVisible,
+                              builder: (_, tbOn, _) => AppleGlassCircleButton(
+                                icon: CupertinoIcons.text_quote,
+                                size: 26,
+                                iconSize: 11.5,
+                                active: tbOn,
+                                onTap: () => unawaited(
+                                  bridge.setTaskbarLyrics(
+                                    visible: !tbOn,
+                                    line: app.liveLyricNotifier.value.isNotEmpty
+                                        ? app.liveLyricNotifier.value
+                                        : (song?.title ?? '弥音 · MELUNE'),
+                                    subLine: song?.artist ?? '',
+                                    isPlaying: app.isPlaying,
+                                    accentArgb: accent.toARGB32(),
+                                    persistPrefs: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            AppleGlassCircleButton(
+                              icon: CupertinoIcons.backward_fill,
+                              size: 27,
+                              iconSize: 12,
+                              onTap: app.previousTrack,
+                            ),
+                            const SizedBox(width: 4),
+                            AppleGlassCircleButton(
+                              icon: app.isPlaying
+                                  ? CupertinoIcons.pause_fill
+                                  : CupertinoIcons.play_fill,
+                              size: 33,
+                              iconSize: 14.5,
+                              active: true,
+                              onTap: app.togglePlay,
+                            ),
+                            const SizedBox(width: 4),
+                            AppleGlassCircleButton(
+                              icon: CupertinoIcons.forward_fill,
+                              size: 27,
+                              iconSize: 12,
+                              onTap: app.nextTrack,
+                            ),
+                            const SizedBox(width: 4),
+                            AppleGlassCircleButton(
+                              key: const ValueKey('pc_mini_expand_btn'),
+                              icon: CupertinoIcons
+                                  .arrow_up_left_arrow_down_right,
+                              size: 26,
+                              iconSize: 11.5,
+                              onTap: widget.onExpand,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 2.5,
-                child: ValueListenableBuilder<int>(
-                  valueListenable: app.positionMsNotifier,
-                  builder: (_, posMs, _) {
-                    final ratio =
-                        durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
-                    return FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: ratio,
-                      child: ColoredBox(color: accent),
-                    );
-                  },
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 2.5,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: app.positionMsNotifier,
+                    builder: (_, posMs, _) {
+                      final ratio =
+                          durMs > 0 ? (posMs / durMs).clamp(0.0, 1.0) : 0.0;
+                      return FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: ratio,
+                        child: ColoredBox(color: accent),
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
     );
   }
 }

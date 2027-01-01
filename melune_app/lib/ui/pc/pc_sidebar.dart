@@ -10,6 +10,7 @@ import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/playlist_import_sheet.dart';
+import 'package:melune_v3/ui/sheets/plugin_hub_tab.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 
 /// 1:1 Flutter native port of original MELUNE PC `DesktopSidebar.vue`:
@@ -170,6 +171,29 @@ class PcSidebar extends StatelessWidget {
                     statusDotColor: connectOnline ? const Color(0xFF30D158) : null,
                     onTap: () => pc.goTo(PcRouteKind.connect),
                   ),
+                ],
+
+                // 3. Installed Extensions Quick Pages (auto-appears whenever user installs plugins!)
+                if (app.pluginHub.installed.where((p) => p.enabled).isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  if (!collapsed)
+                    _SidebarSectionLabel(
+                      '已装扩展',
+                      collapsed: pc.pluginsGroupCollapsed,
+                      onToggle: pc.togglePluginsGroup,
+                    ),
+                  if (collapsed || !pc.pluginsGroupCollapsed)
+                    for (final plugin
+                        in app.pluginHub.installed.where((p) => p.enabled))
+                      _SidebarNavItem(
+                        key: ValueKey('pc_sidebar_plugin_${plugin.manifest.id}'),
+                        icon: resolvePluginVisual(plugin.manifest).icon,
+                        label: plugin.manifest.name,
+                        collapsed: collapsed,
+                        active: pc.currentKind == PcRouteKind.pluginPage &&
+                            pc.currentRoute.pluginId == plugin.manifest.id,
+                        onTap: () => pc.openPluginPage(plugin.manifest.id),
+                      ),
                 ],
 
                 if (!collapsed) ...[
@@ -531,6 +555,7 @@ class _SidebarSectionLabel extends StatelessWidget {
 
 class _SidebarNavItem extends StatefulWidget {
   const _SidebarNavItem({
+    super.key,
     required this.icon,
     required this.label,
     required this.collapsed,

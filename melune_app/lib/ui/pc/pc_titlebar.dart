@@ -85,16 +85,24 @@ class _PcTitlebarState extends State<PcTitlebar> {
     final bridge = DesktopWindowBridge.instance;
     final hasQuery = widget.searchController.text.trim().isNotEmpty;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onPanStart: (_) => unawaited(bridge.startDrag()),
-      onDoubleTap: () => unawaited(bridge.toggleMaximize()),
-      child: SizedBox(
-        key: const ValueKey('pc_titlebar'),
-        height: 46,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 2, 10, 0),
-          child: Row(
+    return SizedBox(
+      key: const ValueKey('pc_titlebar'),
+      height: 46,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Background-only drag & double-click maximize layer so child buttons NEVER
+          // enter Flutter's 300ms DoubleTapGestureRecognizer delay arena (0ms click response!)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onPanStart: (_) => unawaited(bridge.startDrag()),
+              onDoubleTap: () => unawaited(bridge.toggleMaximize()),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 10, 0),
+            child: Row(
             children: [
               // LEFT: Brand + Version Pill + Sidebar Toggle + History Back/Forward
               MouseRegion(
@@ -233,6 +241,40 @@ class _PcTitlebarState extends State<PcTitlebar> {
                                 color: ApplePalette.tertiaryLabel(context),
                               ),
                             ),
+                          )
+                        else
+                          MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              key: const ValueKey('pc_titlebar_spotlight_btn'),
+                              onTap: widget.pc.toggleCommandPalette,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: dark
+                                      ? const Color(0x1CFFFFFF)
+                                      : const Color(0x120B0D14),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: dark
+                                        ? const Color(0x1EFFFFFF)
+                                        : const Color(0x120B0D14),
+                                    width: 0.6,
+                                  ),
+                                ),
+                                child: Text(
+                                  'Ctrl K',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: ApplePalette.tertiaryLabel(context),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                       ],
                     ),
@@ -306,6 +348,7 @@ class _PcTitlebarState extends State<PcTitlebar> {
             ],
           ),
         ),
+        ],
       ),
     );
   }

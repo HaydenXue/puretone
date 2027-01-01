@@ -474,6 +474,8 @@ class _PcPluginsViewState extends State<PcPluginsView> {
                       installed: true,
                       enabled: item.enabled,
                       busy: hub.busyPluginId == item.manifest.id,
+                      onOpenPage: () =>
+                          widget.pc.openPluginPage(item.manifest.id),
                       onToggle: () => unawaited(
                         hub.toggleEnabled(item.manifest.id, !item.enabled),
                       ),
@@ -523,6 +525,9 @@ class _PcPluginsViewState extends State<PcPluginsView> {
                         );
                         app.showToast(res.message);
                       },
+                      onOpenPage: existing != null
+                          ? () => widget.pc.openPluginPage(entry.manifest.id)
+                          : null,
                     );
                   },
                 ),
@@ -540,6 +545,7 @@ class _DesktopPluginCard extends StatelessWidget {
     this.enabled = false,
     this.busy = false,
     this.onInstall,
+    this.onOpenPage,
     this.onToggle,
     this.onUninstall,
   });
@@ -551,6 +557,7 @@ class _DesktopPluginCard extends StatelessWidget {
   final bool enabled;
   final bool busy;
   final VoidCallback? onInstall;
+  final VoidCallback? onOpenPage;
   final VoidCallback? onToggle;
   final VoidCallback? onUninstall;
 
@@ -659,12 +666,25 @@ class _DesktopPluginCard extends StatelessWidget {
                 ),
               ),
               const Spacer(),
+              if (onOpenPage != null) ...[
+                AppleGlassPillButton(
+                  key: ValueKey('pc_open_plugin_${manifest.id}'),
+                  icon: CupertinoIcons.arrow_up_right_square,
+                  label: '打开页面',
+                  accentFill: true,
+                  height: 28,
+                  horizontalPadding: 10,
+                  fontSize: 11.5,
+                  onTap: onOpenPage!,
+                ),
+                const SizedBox(width: 6),
+              ],
               if (onToggle != null) ...[
                 AppleGlassPillButton(
                   label: enabled ? '已启用' : '已停用',
-                  accentFill: enabled,
+                  accentFill: false,
                   height: 28,
-                  horizontalPadding: 10,
+                  horizontalPadding: 9,
                   fontSize: 11.5,
                   onTap: onToggle!,
                 ),

@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.14)
-project(runner LANGUAGES CXX)
+project(runner LANGUAGES C CXX)
+
+# Vendor official MIT QuickJS-ng static library (C11, isolated from /W4 /WX).
+add_subdirectory("third_party/quickjs")
 
 # Define the application target. To change its name, change BINARY_NAME in the
 # top-level CMakeLists.txt, not the value here, or `flutter run` will no longer
@@ -11,6 +14,8 @@ add_executable(${BINARY_NAME} WIN32
   "desktop_window_bridge.cpp"
   "flutter_window.cpp"
   "main.cpp"
+  "plugin_js_engine.cpp"
+  "taskbar_lyrics_window.cpp"
   "utils.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -35,14 +40,16 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
-target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
+target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app quickjs)
 target_link_libraries(${BINARY_NAME} PRIVATE
+  "bcrypt.lib"
   "comctl32.lib"
   "dwmapi.lib"
   "gdiplus.lib"
   "ole32.lib"
   "shell32.lib"
   "uuid.lib"
+  "winhttp.lib"
 )
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

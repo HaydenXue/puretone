@@ -190,15 +190,33 @@ class MeluneAppState extends ChangeNotifier {
   final ValueNotifier<String> liveLyricNotifier = ValueNotifier<String>('');
 
   // ==================== SWR PLAYLIST TRACK CACHE (0ms Instant Open!) ====================
-  final Map<String, ({List<Song> songs, int total, int totalVer, int fetchedAtMs})> _playlistTrackCache = {};
+  final Map<
+      String,
+      ({
+        List<Song> songs,
+        int total,
+        int reportedCount,
+        int totalVer,
+        int fetchedAtMs,
+      })> _playlistTrackCache = {};
+  final ValueNotifier<int> playlistCacheRevision = ValueNotifier<int>(0);
   static const String favoriteCacheKey = '__melune_favorites__';
-  static const int playlistCacheSchemaVersion = 2;
+  static const int playlistCacheSchemaVersion = 3;
+
+  /// Canonical cache key shared identically by `MeluneAppState`, `PcPlaylistView`,
+  /// `LibraryScreen`, and `MeluneTvShell` so non-favorite playlists NEVER miss disk cache!
+  static String playlistCacheKey(PlaylistSummary pl) => pl.isFavorite
+      ? favoriteCacheKey
+      : (pl.globalCollectionId.isNotEmpty
+          ? 'pl_${pl.globalCollectionId}_${pl.listId ?? 0}'
+          : pl.id);
 
   /// Detects pre-R2 persisted playlist caches (`schemaVer < 2`) whose songs were saved
-  /// before `albuminfo.name` normalization, so upgrading users refresh albums once automatically.
+  /// before `albuminfo.name` normalization, so upgrading users refresh albums once automatically
+  /// without ever invalidating `schemaVer >= 2` caches on app upgrades!
   static bool isLegacyEmptyAlbumDiskPayload(Map<dynamic, dynamic> decoded, List<Song> songs) {
     final ver = (decoded['schemaVer'] as num?)?.toInt() ?? 1;
-    if (ver >= playlistCacheSchemaVersion) return false;
+    if (ver >= 2) return false;
     return songs.length >= 5 && songs.take(10).every((s) => s.album.trim().isEmpty);
   }
 
@@ -289,11 +307,7 @@ class MeluneAppState extends ChangeNotifier {
     PlaylistSummary pl, {
     bool forceRefresh = false,
   }) async {
-    final key = pl.isFavorite
-        ? favoriteCacheKey
-        : (pl.globalCollectionId.isNotEmpty
-            ? 'pl_${pl.globalCollectionId}_${pl.listId ?? 0}'
-            : pl.id);
+    final key = playlistCacheKey(pl);
     if (!forceRefresh &&
         isPlaylistCacheFresh(
           key,
@@ -325,18 +339,21 @@ class MeluneAppState extends ChangeNotifier {
       expectedCount: pl.songCount,
     );
     if (res.songs.isNotEmpty) {
-      final reportedTotal = math.max(res.total, pl.songCount);
+      final displayTotal = math.max(res.total, pl.songCount);
+      final reportedCount = pl.songCount > 0 ? pl.songCount : displayTotal;
       if (pl.isFavorite) {
         syncFavoritesFromFullList(
           res.songs,
-          total: reportedTotal,
+          total: displayTotal,
+          reportedCount: reportedCount,
           totalVer: pl.totalVer,
         );
       } else {
         cachePlaylistTracks(
           key,
           res.songs,
-          total: reportedTotal,
+          total: displayTotal,
+          reportedCount: reportedCount,
           totalVer: pl.totalVer,
         );
       }
@@ -348,11 +365,12 @@ class MeluneAppState extends ChangeNotifier {
   int getCachedPlaylistTotal(String cacheKey) =>
       _playlistTrackCache[cacheKey]?.total ?? 0;
 
-  /// Snapshot-version & reported-total cache validator matching v2.9.1 `shouldSyncPlaylistSnapshot`:
-  /// - Never expires after 5 minutes (persists across launches for 0ms instant open!).
-  /// - Never enters an infinite re-fetch loop when KuGou filters out grey/empty-hash tracks
-  ///   (`songs.length < expectedCount`), because `entry.total` records the cloud `expectedCount`!
-  /// - Re-syncs ONLY when cloud `totalVer` or `expectedCount` actually changed, or on explicit refresh.
+  /// Snapshot-version & reported-count cache validator (0ms instant open across launches & upgrades!):
+  /// - Never expires after 5 minutes (persists across launches and app version upgrades).
+  /// - Separates `reportedCount` (exact `pl.songCount` from `getUserPlaylists`) from `total`
+  ///   (raw `fetchAllPlaylistTracks.total`, which often includes hidden/grey tracks), eliminating
+  ///   the infinite re-fetch bug where `math.max(allFav.total, fav.songCount) != fav.songCount`!
+  /// - If KuGou's `totalVer` matches exactly, cache is guaranteed fresh even if hidden track counts drift.
   bool isPlaylistCacheFresh(
     String cacheKey, {
     Duration ttl = const Duration(days: 30),
@@ -361,12 +379,16 @@ class MeluneAppState extends ChangeNotifier {
   }) {
     final entry = _playlistTrackCache[cacheKey];
     if (entry == null || entry.songs.isEmpty) return false;
-    if (expectedTotalVer > 0 && entry.totalVer > 0 && entry.totalVer != expectedTotalVer) {
+    if (entry.totalVer < 0) return false; // explicit legacy migration marker
+    if (expectedTotalVer > 0 &&
+        entry.totalVer > 0 &&
+        entry.totalVer != expectedTotalVer) {
       return false;
     }
     if (expectedCount > 0) {
-      if (entry.total > 0) {
-        if (entry.total != expectedCount) return false;
+      final refCount = entry.reportedCount > 0 ? entry.reportedCount : entry.total;
+      if (refCount > 0) {
+        if (refCount != expectedCount) return false;
       } else if (entry.songs.length + 25 < expectedCount) {
         return false;
       }
@@ -380,16 +402,20 @@ class MeluneAppState extends ChangeNotifier {
     String cacheKey,
     List<Song> songs, {
     int? total,
+    int? reportedCount,
     int totalVer = 0,
     bool persist = true,
   }) {
     if (cacheKey.isEmpty) return;
+    final resolvedTotal = total ?? songs.length;
     _playlistTrackCache[cacheKey] = (
       songs: List<Song>.from(songs),
-      total: total ?? songs.length,
+      total: resolvedTotal,
+      reportedCount: reportedCount ?? resolvedTotal,
       totalVer: totalVer,
       fetchedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
+    playlistCacheRevision.value++;
     if (persist) {
       unawaited(_persistPlaylistCache(cacheKey));
     }
@@ -403,24 +429,26 @@ class MeluneAppState extends ChangeNotifier {
         'schemaVer': playlistCacheSchemaVersion,
         'ts': entry.fetchedAtMs,
         'total': entry.total,
+        'reportedCount': entry.reportedCount,
         'totalVer': entry.totalVer,
         'songs': entry.songs.take(5000).map((s) => s.toJson()).toList(),
       });
       return;
     }
-    // Persist up to 8 most recently visited cloud playlists (up to 600 songs each)
+    // Persist up to 12 most recently visited cloud playlists (up to 600 songs each)
     final keys = _playlistTrackCache.keys
         .where((k) => k != favoriteCacheKey)
         .toList()
       ..sort((a, b) => (_playlistTrackCache[b]?.fetchedAtMs ?? 0)
           .compareTo(_playlistTrackCache[a]?.fetchedAtMs ?? 0));
     final slim = <String, dynamic>{};
-    for (final k in keys.take(8)) {
+    for (final k in keys.take(12)) {
       final e = _playlistTrackCache[k]!;
       slim[k] = {
         'schemaVer': playlistCacheSchemaVersion,
         'ts': e.fetchedAtMs,
         'total': e.total,
+        'reportedCount': e.reportedCount,
         'totalVer': e.totalVer,
         'songs': e.songs.take(600).map((s) => s.toJson()).toList(),
       };
@@ -450,12 +478,15 @@ class MeluneAppState extends ChangeNotifier {
     // ALWAYS places the newest liked song at index 0 (#1)!
     final nextSongs = add ? [...filtered, stamped] : filtered;
     final nextTotal = math.max(nextSongs.length, existing.total + (add ? 1 : -1));
+    final nextReported = math.max(0, existing.reportedCount + (add ? 1 : -1));
     _playlistTrackCache[favoriteCacheKey] = (
       songs: nextSongs,
       total: nextTotal,
+      reportedCount: nextReported,
       totalVer: existing.totalVer,
       fetchedAtMs: existing.fetchedAtMs,
     );
+    playlistCacheRevision.value++;
     // Keep favorite playlist summary count & newest cover in sync immediately (Fixes #58)
     final favIdx = userPlaylists.indexWhere((p) => p.isFavorite);
     if (favIdx >= 0) {
@@ -1077,13 +1108,18 @@ class MeluneAppState extends ChangeNotifier {
             .toList();
         if (favList.isNotEmpty) {
           final needsAlbumUpgrade = isLegacyEmptyAlbumDiskPayload(decFav, favList);
+          final savedTotal = (decFav['total'] as num?)?.toInt() ?? favList.length;
+          final savedReported =
+              (decFav['reportedCount'] as num?)?.toInt() ?? savedTotal;
           _playlistTrackCache[favoriteCacheKey] = (
             songs: favList,
-            total: (decFav['total'] as num?)?.toInt() ?? favList.length,
+            total: savedTotal,
+            reportedCount: savedReported,
             totalVer: needsAlbumUpgrade ? -1 : ((decFav['totalVer'] as num?)?.toInt() ?? 0),
             fetchedAtMs: needsAlbumUpgrade ? 1 : ((decFav['ts'] as num?)?.toInt() ?? 0),
           );
           _rebuildFavoriteIndex(favList);
+          playlistCacheRevision.value++;
           if (migrateFav) {
             unawaited(_persistPlaylistCache(favoriteCacheKey).then((_) => prefs.remove('v3.cache.favorites.v1')));
           }
@@ -1107,9 +1143,13 @@ class MeluneAppState extends ChangeNotifier {
                 .toList();
             if (list.isNotEmpty) {
               final needsAlbumUpgrade = isLegacyEmptyAlbumDiskPayload(v, list);
+              final savedTotal = (v['total'] as num?)?.toInt() ?? list.length;
+              final savedReported =
+                  (v['reportedCount'] as num?)?.toInt() ?? savedTotal;
               _playlistTrackCache['$k'] = (
                 songs: list,
-                total: (v['total'] as num?)?.toInt() ?? list.length,
+                total: savedTotal,
+                reportedCount: savedReported,
                 totalVer: needsAlbumUpgrade ? -1 : ((v['totalVer'] as num?)?.toInt() ?? 0),
                 fetchedAtMs: needsAlbumUpgrade ? 1 : ((v['ts'] as num?)?.toInt() ?? 0),
               );
@@ -2470,6 +2510,7 @@ class MeluneAppState extends ChangeNotifier {
                     favoriteCacheKey,
                     allFav.songs,
                     total: math.max(allFav.total, fav.songCount),
+                    reportedCount: fav.songCount > 0 ? fav.songCount : allFav.total,
                     totalVer: fav.totalVer,
                   );
                 }
@@ -2514,13 +2555,16 @@ class MeluneAppState extends ChangeNotifier {
   void syncFavoritesFromFullList(
     List<Song> songs, {
     int? total,
+    int? reportedCount,
     int totalVer = 0,
   }) {
     _rebuildFavoriteIndex(songs);
+    final resolvedReported = reportedCount ?? total ?? songs.length;
     cachePlaylistTracks(
       favoriteCacheKey,
       songs,
       total: total ?? songs.length,
+      reportedCount: resolvedReported,
       totalVer: totalVer,
     );
     final favIdx = userPlaylists.indexWhere((p) => p.isFavorite);
@@ -2537,7 +2581,7 @@ class MeluneAppState extends ChangeNotifier {
         globalCollectionId: fp.globalCollectionId,
         name: fp.name,
         coverUrl: newestCover,
-        songCount: math.max(songs.length, total ?? fp.songCount),
+        songCount: reportedCount ?? (fp.songCount > 0 ? fp.songCount : songs.length),
         creator: fp.creator,
         intro: fp.intro,
         isCollected: fp.isCollected,

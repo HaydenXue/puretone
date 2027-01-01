@@ -30,6 +30,11 @@ class PcSongTable extends StatefulWidget {
     this.onRemoveSong,
     this.removeLabel,
     this.headerWidget,
+    this.stickyTitle,
+    this.stickySubtitle,
+    this.stickyCoverUrl,
+    this.onStickyPlayAll,
+    this.onStickyShuffle,
     this.emptyTitle = '暂无歌曲',
     this.bottomPadding = 112,
     this.externalMultiSelect,
@@ -42,6 +47,11 @@ class PcSongTable extends StatefulWidget {
   final void Function(Song song)? onRemoveSong;
   final String? removeLabel;
   final Widget? headerWidget;
+  final String? stickyTitle;
+  final String? stickySubtitle;
+  final String? stickyCoverUrl;
+  final VoidCallback? onStickyPlayAll;
+  final VoidCallback? onStickyShuffle;
   final String emptyTitle;
   final double bottomPadding;
   final bool? externalMultiSelect;
@@ -53,6 +63,7 @@ class PcSongTable extends StatefulWidget {
 
 class _PcSongTableState extends State<PcSongTable> {
   final ScrollController _scrollCtrl = ScrollController();
+  final ValueNotifier<bool> _stickyHeaderVisible = ValueNotifier<bool>(false);
   _PcSortColumn _sortCol = _PcSortColumn.order;
   bool _sortAsc = true;
   bool _multiSelectMode = false;
@@ -70,9 +81,18 @@ class _PcSongTableState extends State<PcSongTable> {
     widget.onMultiSelectChanged?.call(value);
   }
 
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients || widget.stickyTitle == null) return;
+    final next = _scrollCtrl.offset > 168;
+    if (next != _stickyHeaderVisible.value) {
+      _stickyHeaderVisible.value = next;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     widget.pc.locateCurrentTrigger.addListener(_scrollToCurrentSong);
   }
 
@@ -92,6 +112,8 @@ class _PcSongTableState extends State<PcSongTable> {
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _stickyHeaderVisible.dispose();
     widget.pc.locateCurrentTrigger.removeListener(_scrollToCurrentSong);
     _scrollCtrl.dispose();
     super.dispose();
@@ -411,6 +433,115 @@ class _PcSongTableState extends State<PcSongTable> {
           ],
         ),
 
+        // Apple Music macOS Floating Sticky Liquid Glass Header Bar on Scroll
+        if (widget.stickyTitle != null)
+          Positioned(
+            left: 16,
+            right: 16,
+            top: 10,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _stickyHeaderVisible,
+              builder: (_, show, _) => IgnorePointer(
+                ignoring: !show,
+                child: AnimatedSlide(
+                  offset: show ? Offset.zero : const Offset(0, -0.4),
+                  duration: PcPrismMotion.route,
+                  curve: PcPrismMotion.easeApple,
+                  child: AnimatedOpacity(
+                    opacity: show ? 1.0 : 0.0,
+                    duration: PcPrismMotion.micro,
+                    child: PcGlassSurface(
+                      key: const ValueKey('pc_sticky_glass_header'),
+                      borderRadius: 15,
+                      blurSigma: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      backgroundColor: dark
+                          ? const Color(0xEB131724)
+                          : const Color(0xF2FFFFFF),
+                      child: Row(
+                        children: [
+                          MeluneArtwork(
+                            url: widget.stickyCoverUrl ?? '',
+                            size: 34,
+                            radius: 8,
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  widget.stickyTitle!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: ApplePalette.label(context),
+                                  ),
+                                ),
+                                if ((widget.stickySubtitle ?? '').isNotEmpty)
+                                  Text(
+                                    widget.stickySubtitle!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: ApplePalette.secondaryLabel(
+                                        context,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (widget.onStickyPlayAll != null) ...[
+                            const SizedBox(width: 8),
+                            AppleGlassPillButton(
+                              icon: CupertinoIcons.play_fill,
+                              label: '播放全部',
+                              accentFill: true,
+                              height: 30,
+                              horizontalPadding: 12,
+                              fontSize: 11.5,
+                              onTap: widget.onStickyPlayAll!,
+                            ),
+                          ],
+                          if (widget.onStickyShuffle != null) ...[
+                            const SizedBox(width: 6),
+                            AppleGlassPillButton(
+                              icon: CupertinoIcons.shuffle,
+                              label: '随机',
+                              height: 30,
+                              horizontalPadding: 10,
+                              fontSize: 11.5,
+                              onTap: widget.onStickyShuffle!,
+                            ),
+                          ],
+                          if (hasCurrentInList) ...[
+                            const SizedBox(width: 6),
+                            AppleGlassPillButton(
+                              icon: CupertinoIcons.location_fill,
+                              label: '定位',
+                              height: 30,
+                              horizontalPadding: 10,
+                              fontSize: 11.5,
+                              onTap: _scrollToCurrentSong,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
         // Floating Locate Current Song Pill (Ctrl+L)
         if (hasCurrentInList && !(multiActive && _selectedIds.isNotEmpty))
           Positioned(
@@ -667,6 +798,18 @@ class _PcSongRow extends StatefulWidget {
 
 class _PcSongRowState extends State<_PcSongRow> {
   bool _hovered = false;
+  int _lastRowTapMs = 0;
+
+  void _handleInstantTapOrDoubleClick() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastRowTapMs <= 340) {
+      _lastRowTapMs = 0;
+      widget.onDoubleTap();
+      return;
+    }
+    _lastRowTapMs = now;
+    widget.onTap();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -693,8 +836,9 @@ class _PcSongRowState extends State<_PcSongRow> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onDoubleTap: widget.onDoubleTap,
+        // Timestamp double-click avoids Flutter's 300ms DoubleTapGestureRecognizer delay
+        // so Play / Heart / Next / More / Artist / Album buttons fire in 0ms!
+        onTap: _handleInstantTapOrDoubleClick,
         onSecondaryTapUp: (d) => widget.onContextMenu(d.globalPosition),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 8),

@@ -339,7 +339,7 @@ class _PcSettingsViewState extends State<PcSettingsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _PaneTitle('外观与质感', '调控桌面光学玻璃通透度、动态封面氛围染色与界面语言'),
+        const _PaneTitle('外观与质感', '调控 Win11 原生毛玻璃透叠、GPU 液态玻璃折光、动态氛围色与界面语言'),
         _SettingCard(
           children: [
             _ChoiceRow<ThemeMode>(
@@ -355,6 +355,42 @@ class _PcSettingsViewState extends State<PcSettingsView> {
                 app.setThemeMode(m);
                 unawaited(bridge.setDarkMode(m == ThemeMode.dark));
               },
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<String>(
+              valueListenable: bridge.windowBackdropMode,
+              builder: (_, mode, _) => _ChoiceRow<String>(
+                title: '桌面液态玻璃材质（双引擎）',
+                subtitle: 'Win11 DWM 系统硬件毛玻璃与零回读 GPU GLSL 折射棱边自由切换',
+                value: mode,
+                options: const [
+                  ('acrylic', '系统透叠'),
+                  ('mica', '云母柔光'),
+                  ('album', '专辑液态'),
+                  ('solid', '纯净纯色'),
+                ],
+                onChanged: (m) => unawaited(bridge.setWindowBackdrop(m)),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<bool>(
+              valueListenable: bridge.cursorGlassLightEnabled,
+              builder: (_, on, _) => _SwitchRow(
+                title: '光标液态玻璃追光折射',
+                subtitle: '鼠标滑过三栏玻璃岛与播放胶囊边缘时产生柔和 Apple 液态高光追踪（0 Widget 重建）',
+                value: on,
+                onChanged: (v) => unawaited(bridge.setCursorGlassLightEnabled(v)),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<bool>(
+              valueListenable: bridge.dockLyricsStripEnabled,
+              builder: (_, on, _) => _SwitchRow(
+                title: '底部播放胶囊实时滚动歌词条',
+                subtitle: '播放时在底部悬浮胶囊同步显示当前单行歌词，无需展开右侧栏也能一眼看词',
+                value: on,
+                onChanged: (v) => unawaited(bridge.setDockLyricsStripEnabled(v)),
+              ),
             ),
             const AppleHairline(),
             _ChoiceRow<AccentPreference>(
@@ -658,10 +694,144 @@ class _PcSettingsViewState extends State<PcSettingsView> {
 
   Widget _buildDesktopLyricsPane(BuildContext context, MeluneAppState app) {
     final bridge = DesktopWindowBridge.instance;
+    final accentArgb = ApplePalette.accent(context).toARGB32();
+    final curLine = app.liveLyricNotifier.value.isNotEmpty
+        ? app.liveLyricNotifier.value
+        : (app.currentSong?.title ?? '弥音 · MELUNE');
+    final subLine = app.currentSong?.artist ?? '';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _PaneTitle('桌面歌词与排版', '管理 Win32 GDI+ 桌面悬浮歌词、逐字高亮与净化过滤'),
+        const _PaneTitle('桌面与任务栏歌词', '配置 Windows 任务栏左侧 KRC 逐字歌词、独立悬浮歌词与排版净化'),
+        _SettingCard(
+          children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: bridge.taskbarLyricsVisible,
+              builder: (_, vis, _) => _SwitchRow(
+                title: '开启 Windows 任务栏歌词（默认左侧空白区）',
+                subtitle: '精准贴合 Windows 11 居中任务栏左侧，支持 KRC 逐字高亮、深浅色自适应与悬停迷你播控',
+                value: vis,
+                onChanged: (next) => unawaited(
+                  bridge.setTaskbarLyrics(
+                    visible: next,
+                    line: curLine,
+                    subLine: subLine,
+                    isPlaying: app.isPlaying,
+                    accentArgb: accentArgb,
+                    persistPrefs: true,
+                  ),
+                ),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<String>(
+              valueListenable: bridge.taskbarLyricsPosition,
+              builder: (_, pos, _) => _ChoiceRow<String>(
+                title: '任务栏歌词停靠位置',
+                subtitle: 'Windows 11 居中任务栏推荐选择「左侧」充分利用左侧空白区',
+                value: pos,
+                options: const [
+                  ('left', '左侧'),
+                  ('center', '居中'),
+                  ('right', '右侧'),
+                ],
+                onChanged: (v) => unawaited(
+                  bridge.setTaskbarLyrics(
+                    position: v,
+                    line: curLine,
+                    subLine: subLine,
+                    isPlaying: app.isPlaying,
+                    accentArgb: accentArgb,
+                    persistPrefs: true,
+                  ),
+                ),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<int>(
+              valueListenable: bridge.taskbarLyricsWidth,
+              builder: (_, w, _) => _ChoiceRow<int>(
+                title: '任务栏歌词显示宽度',
+                subtitle: '超出宽度时自动跟随歌词进度平滑滚动',
+                value: w,
+                options: const [
+                  (260, '紧凑'),
+                  (340, '标准'),
+                  (440, '宽幅'),
+                  (520, '超宽'),
+                ],
+                onChanged: (v) => unawaited(
+                  bridge.setTaskbarLyrics(
+                    width: v,
+                    line: curLine,
+                    subLine: subLine,
+                    isPlaying: app.isPlaying,
+                    accentArgb: accentArgb,
+                    persistPrefs: true,
+                  ),
+                ),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<bool>(
+              valueListenable: bridge.taskbarLyricsDualLine,
+              builder: (_, dual, _) => _SwitchRow(
+                title: '任务栏歌词双行模式（含译文/歌手）',
+                subtitle: '关闭后改为更大的单行居中高亮展示',
+                value: dual,
+                onChanged: (v) => unawaited(
+                  bridge.setTaskbarLyrics(
+                    dualLine: v,
+                    line: curLine,
+                    subLine: subLine,
+                    isPlaying: app.isPlaying,
+                    accentArgb: accentArgb,
+                    persistPrefs: true,
+                  ),
+                ),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<bool>(
+              valueListenable: bridge.taskbarLyricsLocked,
+              builder: (_, locked, _) => _SwitchRow(
+                title: '锁定任务栏歌词（鼠标完全穿透）',
+                subtitle: '关闭悬停播控浮层，彻底防止误触点击',
+                value: locked,
+                onChanged: (v) => unawaited(
+                  bridge.setTaskbarLyrics(
+                    locked: v,
+                    line: curLine,
+                    subLine: subLine,
+                    isPlaying: app.isPlaying,
+                    accentArgb: accentArgb,
+                    persistPrefs: true,
+                  ),
+                ),
+              ),
+            ),
+            const AppleHairline(),
+            ValueListenableBuilder<bool>(
+              valueListenable: bridge.taskbarLyricsAutoHideFullscreen,
+              builder: (_, autoHide, _) => _SwitchRow(
+                title: '全屏应用 / 游戏时自动隐藏任务栏歌词',
+                subtitle: '检测 Windows 全屏独占或演示模式并自动避让，退出全屏后即时恢复',
+                value: autoHide,
+                onChanged: (v) => unawaited(
+                  bridge.setTaskbarLyrics(
+                    autoHideFullscreen: v,
+                    line: curLine,
+                    subLine: subLine,
+                    isPlaying: app.isPlaying,
+                    accentArgb: accentArgb,
+                    persistPrefs: true,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         _SettingCard(
           children: [
             ValueListenableBuilder<bool>(
@@ -673,11 +843,9 @@ class _PcSettingsViewState extends State<PcSettingsView> {
                 onChanged: (next) => unawaited(
                   bridge.setDesktopLyrics(
                     visible: next,
-                    line: app.liveLyricNotifier.value.isNotEmpty
-                        ? app.liveLyricNotifier.value
-                        : (app.currentSong?.title ?? '弥音 · MELUNE'),
-                    subLine: app.currentSong?.artist ?? '',
-                    accentArgb: ApplePalette.accent(context).toARGB32(),
+                    line: curLine,
+                    subLine: subLine,
+                    accentArgb: accentArgb,
                   ),
                 ),
               ),

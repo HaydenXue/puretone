@@ -24,6 +24,21 @@ class DesktopWindowBridge {
   final ValueNotifier<bool> closeToTray = ValueNotifier<bool>(false);
   final ValueNotifier<bool> desktopLyricsVisible = ValueNotifier<bool>(false);
   final ValueNotifier<bool> desktopLyricsLocked = ValueNotifier<bool>(false);
+  final ValueNotifier<String> windowBackdropMode =
+      ValueNotifier<String>('acrylic');
+  final ValueNotifier<bool> nativeBackdropApplied = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> taskbarLyricsVisible = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> taskbarLyricsLocked = ValueNotifier<bool>(false);
+  final ValueNotifier<String> taskbarLyricsPosition =
+      ValueNotifier<String>('left');
+  final ValueNotifier<int> taskbarLyricsWidth = ValueNotifier<int>(340);
+  final ValueNotifier<int> taskbarLyricsOffsetX = ValueNotifier<int>(0);
+  final ValueNotifier<int> taskbarLyricsFontSize = ValueNotifier<int>(14);
+  final ValueNotifier<bool> taskbarLyricsDualLine = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> taskbarLyricsAutoHideFullscreen =
+      ValueNotifier<bool>(true);
+  final ValueNotifier<bool> dockLyricsStripEnabled = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> cursorGlassLightEnabled = ValueNotifier<bool>(true);
 
   /// Receives tray commands from native Win32 system tray:
   /// `'togglePlay' | 'prev' | 'next' | 'toggleLyrics' | 'showWindow' | 'quit'`.
@@ -32,6 +47,17 @@ class DesktopWindowBridge {
   static const _prefMiniMode = 'v3.pc.miniMode';
   static const _prefMiniX = 'v3.pc.miniX';
   static const _prefMiniY = 'v3.pc.miniY';
+  static const _prefBackdropMode = 'v3.pc.backdropMode';
+  static const _prefTaskbarLyricsVisible = 'v3.pc.taskbarLyrics.visible';
+  static const _prefTaskbarLyricsLocked = 'v3.pc.taskbarLyrics.locked';
+  static const _prefTaskbarLyricsPosition = 'v3.pc.taskbarLyrics.position';
+  static const _prefTaskbarLyricsWidth = 'v3.pc.taskbarLyrics.width';
+  static const _prefTaskbarLyricsOffsetX = 'v3.pc.taskbarLyrics.offsetX';
+  static const _prefTaskbarLyricsFontSize = 'v3.pc.taskbarLyrics.fontSize';
+  static const _prefTaskbarLyricsDualLine = 'v3.pc.taskbarLyrics.dualLine';
+  static const _prefTaskbarLyricsAutoHide = 'v3.pc.taskbarLyrics.autoHideFs';
+  static const _prefDockLyricsStrip = 'v3.pc.dockLyricsStrip';
+  static const _prefCursorGlassLight = 'v3.pc.cursorGlassLight';
 
   int? _savedMiniX;
   int? _savedMiniY;
@@ -50,6 +76,35 @@ class DesktopWindowBridge {
       final prefs = await SharedPreferences.getInstance();
       _savedMiniX = prefs.getInt(_prefMiniX);
       _savedMiniY = prefs.getInt(_prefMiniY);
+      final savedBackdrop = prefs.getString(_prefBackdropMode);
+      if (savedBackdrop != null &&
+          const {'acrylic', 'mica', 'album', 'solid'}.contains(savedBackdrop)) {
+        windowBackdropMode.value = savedBackdrop;
+      }
+      taskbarLyricsVisible.value =
+          prefs.getBool(_prefTaskbarLyricsVisible) ?? false;
+      taskbarLyricsLocked.value =
+          prefs.getBool(_prefTaskbarLyricsLocked) ?? false;
+      final savedPos = prefs.getString(_prefTaskbarLyricsPosition);
+      if (savedPos != null && const {'left', 'center', 'right'}.contains(savedPos)) {
+        taskbarLyricsPosition.value = savedPos;
+      }
+      taskbarLyricsWidth.value =
+          (prefs.getInt(_prefTaskbarLyricsWidth) ?? 340).clamp(200, 620);
+      taskbarLyricsOffsetX.value =
+          (prefs.getInt(_prefTaskbarLyricsOffsetX) ?? 0).clamp(-300, 300);
+      taskbarLyricsFontSize.value =
+          (prefs.getInt(_prefTaskbarLyricsFontSize) ?? 14).clamp(11, 20);
+      taskbarLyricsDualLine.value =
+          prefs.getBool(_prefTaskbarLyricsDualLine) ?? true;
+      taskbarLyricsAutoHideFullscreen.value =
+          prefs.getBool(_prefTaskbarLyricsAutoHide) ?? true;
+      dockLyricsStripEnabled.value =
+          prefs.getBool(_prefDockLyricsStrip) ?? true;
+      cursorGlassLightEnabled.value =
+          prefs.getBool(_prefCursorGlassLight) ?? true;
+
+      await setWindowBackdrop(windowBackdropMode.value, persist: false);
       final wantMini = prefs.getBool(_prefMiniMode) == true;
       if (restorePersistedMini && wantMini && !isMiniMode.value) {
         await setMiniMode(true);
@@ -279,6 +334,114 @@ class DesktopWindowBridge {
       'line': line,
       'subLine': subLine,
       'accentArgb': accentArgb,
+    });
+  }
+
+  /// Sets Windows 11 native DWM Acrylic / Mica backdrop (`'acrylic' | 'mica' | 'album' | 'solid'`).
+  Future<bool> setWindowBackdrop(String mode, {bool persist = true}) async {
+    final clean =
+        const {'acrylic', 'mica', 'album', 'solid'}.contains(mode) ? mode : 'acrylic';
+    windowBackdropMode.value = clean;
+    if (persist) {
+      unawaited(
+        SharedPreferences.getInstance()
+            .then((p) => p.setString(_prefBackdropMode, clean))
+            .catchError((_) => false),
+      );
+    }
+    if (clean == 'album' || clean == 'solid') {
+      nativeBackdropApplied.value = false;
+      await _safeInvoke<bool>('setWindowBackdrop', {'mode': clean});
+      return false;
+    }
+    final applied = await _safeInvoke<bool>('setWindowBackdrop', {'mode': clean});
+    nativeBackdropApplied.value = applied == true;
+    return nativeBackdropApplied.value;
+  }
+
+  Future<void> setDockLyricsStripEnabled(bool enabled) async {
+    dockLyricsStripEnabled.value = enabled;
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((p) => p.setBool(_prefDockLyricsStrip, enabled))
+          .catchError((_) => false),
+    );
+  }
+
+  Future<void> setCursorGlassLightEnabled(bool enabled) async {
+    cursorGlassLightEnabled.value = enabled;
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((p) => p.setBool(_prefCursorGlassLight, enabled))
+          .catchError((_) => false),
+    );
+  }
+
+  /// Controls the native Win32 Windows Taskbar Lyrics overlay (default anchored on left side of Win11 taskbar).
+  Future<void> setTaskbarLyrics({
+    bool? visible,
+    String line = '',
+    String subLine = '',
+    double progress = -1.0,
+    bool isPlaying = false,
+    int accentArgb = 0xFF6B96FF,
+    String? position,
+    int? width,
+    int? offsetX,
+    int? fontSize,
+    bool? dualLine,
+    bool? locked,
+    bool? autoHideFullscreen,
+    bool persistPrefs = false,
+  }) async {
+    final nextVisible = visible ?? taskbarLyricsVisible.value;
+    final nextPos = position ?? taskbarLyricsPosition.value;
+    final nextWidth = (width ?? taskbarLyricsWidth.value).clamp(200, 620);
+    final nextOffset = (offsetX ?? taskbarLyricsOffsetX.value).clamp(-300, 300);
+    final nextFont = (fontSize ?? taskbarLyricsFontSize.value).clamp(11, 20);
+    final nextDual = dualLine ?? taskbarLyricsDualLine.value;
+    final nextLocked = locked ?? taskbarLyricsLocked.value;
+    final nextAutoHide =
+        autoHideFullscreen ?? taskbarLyricsAutoHideFullscreen.value;
+
+    taskbarLyricsVisible.value = nextVisible;
+    taskbarLyricsPosition.value = nextPos;
+    taskbarLyricsWidth.value = nextWidth;
+    taskbarLyricsOffsetX.value = nextOffset;
+    taskbarLyricsFontSize.value = nextFont;
+    taskbarLyricsDualLine.value = nextDual;
+    taskbarLyricsLocked.value = nextLocked;
+    taskbarLyricsAutoHideFullscreen.value = nextAutoHide;
+
+    if (persistPrefs) {
+      unawaited(
+        SharedPreferences.getInstance().then((p) async {
+          await p.setBool(_prefTaskbarLyricsVisible, nextVisible);
+          await p.setString(_prefTaskbarLyricsPosition, nextPos);
+          await p.setInt(_prefTaskbarLyricsWidth, nextWidth);
+          await p.setInt(_prefTaskbarLyricsOffsetX, nextOffset);
+          await p.setInt(_prefTaskbarLyricsFontSize, nextFont);
+          await p.setBool(_prefTaskbarLyricsDualLine, nextDual);
+          await p.setBool(_prefTaskbarLyricsLocked, nextLocked);
+          await p.setBool(_prefTaskbarLyricsAutoHide, nextAutoHide);
+        }).catchError((_) {}),
+      );
+    }
+
+    await _safeInvoke<bool>('setTaskbarLyrics', {
+      'visible': nextVisible,
+      'line': line,
+      'subLine': subLine,
+      'progress': progress,
+      'isPlaying': isPlaying,
+      'accentArgb': accentArgb,
+      'position': nextPos,
+      'width': nextWidth,
+      'offsetX': nextOffset,
+      'fontSize': nextFont,
+      'dualLine': nextDual,
+      'locked': nextLocked,
+      'autoHideFullscreen': nextAutoHide,
     });
   }
 

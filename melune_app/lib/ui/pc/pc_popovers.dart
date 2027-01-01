@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/autoeq_profiles.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
@@ -93,6 +94,12 @@ class PcPopoverLayer extends StatelessWidget {
               bottom: 92,
               width: 312,
               child: _GlassPopoverCard(child: _ConnectPopoverBody(pc: pc)),
+            ),
+          PcPopoverKind.lyricsQuick => Positioned(
+              right: pc.inspectorOpen ? 448 : 136,
+              bottom: 92,
+              width: 308,
+              child: _GlassPopoverCard(child: _LyricsQuickPopoverBody(pc: pc)),
             ),
           PcPopoverKind.none => const SizedBox.shrink(),
         },
@@ -759,6 +766,203 @@ class _ConnectPopoverBody extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _LyricsQuickPopoverBody extends StatelessWidget {
+  const _LyricsQuickPopoverBody({required this.pc});
+  final PcWorkspaceState pc;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = MeluneAppScope.of(context);
+    final bridge = DesktopWindowBridge.instance;
+    final accent = ApplePalette.accent(context);
+    final song = app.currentSong;
+    final curLine = app.liveLyricNotifier.value.isNotEmpty
+        ? app.liveLyricNotifier.value
+        : (song?.title ?? '弥音 · MELUNE');
+    final subLine = song?.artist ?? '';
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(CupertinoIcons.text_quote, size: 15, color: accent),
+            const SizedBox(width: 7),
+            Text(
+              '任务栏与桌面歌词',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: ApplePalette.label(context),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ValueListenableBuilder<bool>(
+          valueListenable: bridge.taskbarLyricsVisible,
+          builder: (_, tbVis, _) => Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Windows 任务栏歌词',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: ApplePalette.label(context),
+                      ),
+                    ),
+                    Text(
+                      '默认贴合任务栏左侧 · KRC 逐字高亮',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: ApplePalette.secondaryLabel(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              AppleGlassPillButton(
+                key: const ValueKey('pc_popover_taskbar_lyrics_toggle'),
+                label: tbVis ? '已开启' : '开启',
+                accentFill: tbVis,
+                height: 28,
+                horizontalPadding: 11,
+                fontSize: 11.5,
+                onTap: () {
+                  final next = !tbVis;
+                  unawaited(
+                    bridge.setTaskbarLyrics(
+                      visible: next,
+                      line: curLine,
+                      subLine: subLine,
+                      isPlaying: app.isPlaying,
+                      accentArgb: accent.toARGB32(),
+                      persistPrefs: true,
+                    ),
+                  );
+                  app.showToast(next ? '已开启 Windows 任务栏左侧歌词' : '已关闭任务栏歌词');
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        ValueListenableBuilder<String>(
+          valueListenable: bridge.taskbarLyricsPosition,
+          builder: (_, pos, _) => Row(
+            children: [
+              for (final p in const [
+                ('left', '左侧'),
+                ('center', '居中'),
+                ('right', '右侧'),
+              ]) ...[
+                Expanded(
+                  child: AppleGlassPillButton(
+                    label: p.$2,
+                    accentFill: pos == p.$1,
+                    height: 26,
+                    fontSize: 11,
+                    onTap: () => unawaited(
+                      bridge.setTaskbarLyrics(
+                        position: p.$1,
+                        line: curLine,
+                        subLine: subLine,
+                        isPlaying: app.isPlaying,
+                        accentArgb: accent.toARGB32(),
+                        persistPrefs: true,
+                      ),
+                    ),
+                  ),
+                ),
+                if (p.$1 != 'right') const SizedBox(width: 6),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        const AppleHairline(),
+        const SizedBox(height: 10),
+        ValueListenableBuilder<bool>(
+          valueListenable: bridge.desktopLyricsVisible,
+          builder: (_, deskVis, _) => Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '桌面独立悬浮歌词窗',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: ApplePalette.label(context),
+                  ),
+                ),
+              ),
+              AppleGlassPillButton(
+                label: deskVis ? '已开启' : '开启',
+                accentFill: deskVis,
+                height: 28,
+                horizontalPadding: 11,
+                fontSize: 11.5,
+                onTap: () {
+                  final next = !deskVis;
+                  unawaited(
+                    bridge.setDesktopLyrics(
+                      visible: next,
+                      line: curLine,
+                      subLine: subLine,
+                      accentArgb: accent.toARGB32(),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        ValueListenableBuilder<bool>(
+          valueListenable: bridge.dockLyricsStripEnabled,
+          builder: (_, stripOn, _) => Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '播放胶囊实时歌词条',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: ApplePalette.label(context),
+                  ),
+                ),
+              ),
+              AppleGlassPillButton(
+                label: stripOn ? '已开启' : '开启',
+                accentFill: stripOn,
+                height: 28,
+                horizontalPadding: 11,
+                fontSize: 11.5,
+                onTap: () => unawaited(bridge.setDockLyricsStripEnabled(!stripOn)),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: AppleGlassPillButton(
+            label: '更多任务栏 / 桌面歌词设置 ›',
+            height: 30,
+            fontSize: 11.5,
+            onTap: () => pc.goTo(PcRouteKind.settings, settingsCategory: 4),
+          ),
+        ),
+      ],
     );
   }
 }

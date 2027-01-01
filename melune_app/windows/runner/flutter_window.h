@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "desktop_window_bridge.h"
+#include "plugin_js_engine.h"
 #include "win32_window.h"
 
 // A window that hosts a Flutter view and desktop Win32 integration bridge.
@@ -30,8 +31,11 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
-  // Native Win32 desktop window, tray, and desktop lyrics bridge.
+  // Native Win32 desktop window, tray, desktop lyrics, and taskbar lyrics bridge.
   std::unique_ptr<DesktopWindowBridge> desktop_bridge_;
+
+  // Native Windows QuickJS-ng `melune-ext/v1` plugin sandbox engine.
+  std::unique_ptr<PluginJsEngine> plugin_js_engine_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

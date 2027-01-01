@@ -24,12 +24,21 @@ enum PcRouteKind {
   search,
   connect,
   plugins,
+  pluginPage,
   settings,
 }
 
 enum PcInspectorTab { lyrics, queue, comments, similar }
 
-enum PcPopoverKind { none, account, quality, audioFx, connect, searchSuggest }
+enum PcPopoverKind {
+  none,
+  account,
+  quality,
+  audioFx,
+  connect,
+  searchSuggest,
+  lyricsQuick,
+}
 
 @immutable
 class PcRouteEntry {
@@ -41,6 +50,7 @@ class PcRouteEntry {
     this.artist,
     this.rankChart,
     this.searchQuery,
+    this.pluginId,
     this.settingsCategory,
   });
 
@@ -51,6 +61,7 @@ class PcRouteEntry {
   final ArtistSummary? artist;
   final RankChartSummary? rankChart;
   final String? searchQuery;
+  final String? pluginId;
   final int? settingsCategory;
 
   String get identityKey => switch (kind) {
@@ -59,6 +70,7 @@ class PcRouteEntry {
         PcRouteKind.album => 'album:${album?.albumId ?? ''}',
         PcRouteKind.artist => 'artist:${artist?.authorId ?? artist?.name ?? ''}',
         PcRouteKind.search => 'search:${searchQuery ?? ''}',
+        PcRouteKind.pluginPage => 'plugin:${pluginId ?? ''}',
         _ => kind.name,
       };
 }
@@ -122,6 +134,8 @@ class PcWorkspaceState extends ChangeNotifier {
   bool playlistSortAlpha = false;
   bool discoverGroupCollapsed = false;
   bool myMusicGroupCollapsed = false;
+  bool pluginsGroupCollapsed = false;
+  bool commandPaletteOpen = false;
 
   /// Incremented on `Ctrl+L` or Locate Current Song click so active `PcSongTable` scrolls cleanly.
   final ValueNotifier<int> locateCurrentTrigger = ValueNotifier<int>(0);
@@ -175,6 +189,20 @@ class PcWorkspaceState extends ChangeNotifier {
     unawaited(_savePrefBool(_kMyMusicFoldPref, myMusicGroupCollapsed));
     notifyListeners();
   }
+
+  void togglePluginsGroup() {
+    pluginsGroupCollapsed = !pluginsGroupCollapsed;
+    notifyListeners();
+  }
+
+  void setCommandPaletteOpen(bool open) {
+    if (commandPaletteOpen == open) return;
+    if (open) closeOverlays();
+    commandPaletteOpen = open;
+    notifyListeners();
+  }
+
+  void toggleCommandPalette() => setCommandPaletteOpen(!commandPaletteOpen);
 
   void requestLocateCurrentSong() {
     locateCurrentTrigger.value = locateCurrentTrigger.value + 1;
@@ -235,6 +263,9 @@ class PcWorkspaceState extends ChangeNotifier {
 
   void openArtist(ArtistSummary artist) =>
       navigate(PcRouteEntry(PcRouteKind.artist, artist: artist));
+
+  void openPluginPage(String pluginId) =>
+      navigate(PcRouteEntry(PcRouteKind.pluginPage, pluginId: pluginId));
 
   bool goBack() {
     if (!canGoBack) return false;
@@ -332,11 +363,20 @@ class PcWorkspaceState extends ChangeNotifier {
       contextMenu = null;
       changed = true;
     }
+    if (commandPaletteOpen) {
+      commandPaletteOpen = false;
+      changed = true;
+    }
     if (changed) notifyListeners();
   }
 
-  /// Layered `Esc` dismissal: context menu -> popover -> immersive stage -> right inspector.
+  /// Layered `Esc` dismissal: command palette -> context menu -> popover -> immersive stage -> right inspector.
   bool handleEscape() {
+    if (commandPaletteOpen) {
+      commandPaletteOpen = false;
+      notifyListeners();
+      return true;
+    }
     if (contextMenu != null) {
       contextMenu = null;
       notifyListeners();

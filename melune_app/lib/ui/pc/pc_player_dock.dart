@@ -123,6 +123,27 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                           enabled: ambientOn,
                         ),
                       ),
+                      // Delicate live audio rhythm aura along the bottom edge while playing
+                      if (app.isPlaying)
+                        Positioned(
+                          left: 36,
+                          right: 36,
+                          bottom: 0,
+                          height: 1.8,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    const Color(0x00000000),
+                                    accent.withValues(alpha: dark ? 0.72 : 0.52),
+                                    const Color(0x00000000),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       // Dock Interactive Content
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -308,34 +329,111 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                             Row(
                                               children: [
                                                 Flexible(
-                                                  child: GestureDetector(
-                                                    onTap: () {
-                                                      if (song != null) {
-                                                        widget.pc.openArtist(
-                                                          ArtistSummary(
-                                                            authorId:
-                                                                song.authorId ??
-                                                                    '',
-                                                            name: song.artist,
-                                                            avatarUrl:
-                                                                song.coverUrl,
+                                                  child: ValueListenableBuilder<bool>(
+                                                    valueListenable: bridge
+                                                        .dockLyricsStripEnabled,
+                                                    builder: (_, showLrc, _) =>
+                                                        ValueListenableBuilder<
+                                                            String>(
+                                                      valueListenable:
+                                                          app.liveLyricNotifier,
+                                                      builder: (_, liveLrc, _) {
+                                                        final useLyric =
+                                                            showLrc &&
+                                                                app.isPlaying &&
+                                                                liveLrc
+                                                                    .isNotEmpty;
+                                                        return GestureDetector(
+                                                          onTap: () {
+                                                            if (useLyric) {
+                                                              widget.pc
+                                                                  .toggleInspectorTab(
+                                                                PcInspectorTab
+                                                                    .lyrics,
+                                                              );
+                                                            } else if (song !=
+                                                                null) {
+                                                              widget.pc
+                                                                  .openArtist(
+                                                                ArtistSummary(
+                                                                  authorId:
+                                                                      song.authorId ??
+                                                                          '',
+                                                                  name: song
+                                                                      .artist,
+                                                                  avatarUrl:
+                                                                      song.coverUrl,
+                                                                ),
+                                                              );
+                                                            }
+                                                          },
+                                                          child:
+                                                              AnimatedSwitcher(
+                                                            duration:
+                                                                PcPrismMotion
+                                                                    .route,
+                                                            child: Align(
+                                                              key: ValueKey(
+                                                                useLyric
+                                                                    ? 'lrc:$liveLrc'
+                                                                    : 'art:${song?.artist ?? ''}',
+                                                              ),
+                                                              alignment:
+                                                                  Alignment
+                                                                      .centerLeft,
+                                                              child: Row(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                children: [
+                                                                  if (useLyric) ...[
+                                                                    Icon(
+                                                                      CupertinoIcons
+                                                                          .music_note,
+                                                                      size:
+                                                                          11.5,
+                                                                      color:
+                                                                          accent,
+                                                                    ),
+                                                                    const SizedBox(
+                                                                      width: 4,
+                                                                    ),
+                                                                  ],
+                                                                  Flexible(
+                                                                    child: Text(
+                                                                      useLyric
+                                                                          ? liveLrc
+                                                                          : (song?.artist ??
+                                                                              '双击歌单曲目立即播放'),
+                                                                      maxLines:
+                                                                          1,
+                                                                      overflow:
+                                                                          TextOverflow
+                                                                              .ellipsis,
+                                                                      style:
+                                                                          TextStyle(
+                                                                        fontSize:
+                                                                            11.5,
+                                                                        fontWeight: useLyric
+                                                                            ? FontWeight
+                                                                                .w600
+                                                                            : FontWeight
+                                                                                .w400,
+                                                                        color: useLyric
+                                                                            ? accent
+                                                                            : ApplePalette
+                                                                                .secondaryLabel(
+                                                                                context,
+                                                                              ),
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
                                                           ),
                                                         );
-                                                      }
-                                                    },
-                                                    child: Text(
-                                                      song?.artist ??
-                                                          '双击歌单曲目立即播放',
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 11.5,
-                                                        color: ApplePalette
-                                                            .secondaryLabel(
-                                                          context,
-                                                        ),
-                                                      ),
+                                                      },
                                                     ),
                                                   ),
                                                 ),
@@ -879,30 +977,25 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                       children: [
                                       ValueListenableBuilder<bool>(
                                         valueListenable:
-                                            bridge.desktopLyricsVisible,
-                                        builder: (_, vis, _) => _DockTextPill(
-                                          label: '词',
-                                          active: vis,
-                                          onTap: () {
-                                            final next = !vis;
-                                            unawaited(
-                                              bridge.setDesktopLyrics(
-                                                visible: next,
-                                                line: app.liveLyricNotifier
-                                                        .value.isNotEmpty
-                                                    ? app
-                                                        .liveLyricNotifier.value
-                                                    : (song?.title ??
-                                                        '弥音 · MELUNE'),
-                                                subLine: song?.artist ?? '',
-                                              ),
-                                            );
-                                            app.showToast(
-                                              next
-                                                  ? '已开启桌面悬浮歌词'
-                                                  : '已关闭桌面悬浮歌词',
-                                            );
-                                          },
+                                            bridge.taskbarLyricsVisible,
+                                        builder: (_, tbVis, _) =>
+                                            ValueListenableBuilder<bool>(
+                                          valueListenable:
+                                              bridge.desktopLyricsVisible,
+                                          builder: (_, deskVis, _) =>
+                                              _DockTextPill(
+                                            key: const ValueKey(
+                                              'pc_dock_lyrics_pill',
+                                            ),
+                                            label: '词',
+                                            active: tbVis ||
+                                                deskVis ||
+                                                widget.pc.activePopover ==
+                                                    PcPopoverKind.lyricsQuick,
+                                            onTap: () => widget.pc.togglePopover(
+                                              PcPopoverKind.lyricsQuick,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -1261,6 +1354,7 @@ class _PcTactileOrbButtonState extends State<_PcTactileOrbButton> {
 
 class _DockTextPill extends StatelessWidget {
   const _DockTextPill({
+    super.key,
     required this.label,
     required this.active,
     required this.onTap,

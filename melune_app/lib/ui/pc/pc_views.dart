@@ -8,6 +8,7 @@ import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/pc/pc_connect_view.dart';
+import 'package:melune_v3/ui/pc/pc_plugin_page_view.dart';
 import 'package:melune_v3/ui/pc/pc_plugins_view.dart';
 import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_replay_view.dart';
@@ -52,6 +53,10 @@ class PcCenterCanvasBody extends StatelessWidget {
         PcRouteKind.search => PcSearchView(pc: pc, query: route.searchQuery ?? ''),
         PcRouteKind.connect => PcConnectView(pc: pc),
         PcRouteKind.plugins => PcPluginsView(pc: pc),
+        PcRouteKind.pluginPage => PcPluginPageView(
+            pc: pc,
+            pluginId: route.pluginId ?? '',
+          ),
         PcRouteKind.settings => PcSettingsView(
             pc: pc,
             initialCategory: route.settingsCategory,
@@ -400,6 +405,15 @@ class _PcDailyViewState extends State<PcDailyView> {
       songs: songs,
       pc: widget.pc,
       filterQuery: _filter,
+      stickyTitle: '每日推荐',
+      stickySubtitle: '今日专属 · 共 ${songs.length} 首',
+      stickyCoverUrl: cover,
+      onStickyPlayAll: () {
+        if (songs.isNotEmpty) app.playQueue(songs, 0, resetSequentialMode: true);
+      },
+      onStickyShuffle: () {
+        if (songs.isNotEmpty) app.playQueue(songs, 0, shuffle: true);
+      },
       emptyTitle: app.isLoggedIn ? '点击「换一批」加载今日专属推荐' : '请先在右上角登录酷狗账号',
       headerWidget: _PcSplitHeroHeader(
         coverUrl: cover,
@@ -810,16 +824,53 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
   bool _initialized = false;
   bool _multiSelectMode = false;
   List<Song> _rawSongs = const [];
+  MeluneAppState? _boundApp;
 
-  String _cacheKey(PlaylistSummary pl) =>
-      pl.isFavorite ? MeluneAppState.favoriteCacheKey : pl.globalCollectionId;
+  String _cacheKey(PlaylistSummary pl) => MeluneAppState.playlistCacheKey(pl);
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final app = MeluneAppScope.of(context);
+    if (!identical(_boundApp, app)) {
+      _boundApp?.playlistCacheRevision.removeListener(_onDiskCacheHydrated);
+      _boundApp = app;
+      app.playlistCacheRevision.addListener(_onDiskCacheHydrated);
+    }
     if (!_initialized) {
       _initialized = true;
       _hydrateSynchronouslyAndSync();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PcPlaylistView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = oldWidget.playlist != null
+        ? _cacheKey(oldWidget.playlist!)
+        : (oldWidget.localPlaylist?.id ?? oldWidget.rankChart?.rankId.toString());
+    final newKey = widget.playlist != null
+        ? _cacheKey(widget.playlist!)
+        : (widget.localPlaylist?.id ?? widget.rankChart?.rankId.toString());
+    if (oldKey != newKey) {
+      _rawSongs = const [];
+      _loading = false;
+      _multiSelectMode = false;
+      _hydrateSynchronouslyAndSync();
+    }
+  }
+
+  void _onDiskCacheHydrated() {
+    if (!mounted || widget.playlist == null) return;
+    final app = _boundApp;
+    if (app == null) return;
+    final key = _cacheKey(widget.playlist!);
+    final cached = app.getCachedPlaylistTracks(key);
+    if (cached.isNotEmpty && cached.length != _rawSongs.length) {
+      setState(() {
+        _rawSongs = cached;
+        _loading = false;
+      });
     }
   }
 
@@ -828,11 +879,14 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
       _rawSongs = widget.localPlaylist!.songs;
       return;
     }
-    final app = MeluneAppScope.of(context);
+    final app = _boundApp ?? MeluneAppScope.of(context);
     if (widget.playlist != null) {
       final pl = widget.playlist!;
       final key = _cacheKey(pl);
-      final cached = app.getCachedPlaylistTracks(key);
+      var cached = app.getCachedPlaylistTracks(key);
+      if (cached.isEmpty && !pl.isFavorite && pl.globalCollectionId.isNotEmpty) {
+        cached = app.getCachedPlaylistTracks(pl.globalCollectionId);
+      }
       if (cached.isNotEmpty) {
         _rawSongs = cached;
       }
@@ -845,6 +899,11 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
         // 0ms instant open with ZERO network re-fetch when snapshot matches!
         return;
       }
+      // If disk hydration hasn't finished yet on cold start, wait cleanly via
+      // `playlistCacheRevision` instead of firing a duplicate full network fetch!
+      if (!app.prefsHydrated) {
+        return;
+      }
     }
     unawaited(_load(false));
   }
@@ -854,10 +913,13 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
       setState(() => _rawSongs = widget.localPlaylist!.songs);
       return;
     }
-    if (force || _rawSongs.isEmpty) {
+    // SWR rule: NEVER show blocking spinner or clear list when cached tracks are already visible!
+    if (force && _rawSongs.isEmpty) {
+      setState(() => _loading = true);
+    } else if (_rawSongs.isEmpty) {
       setState(() => _loading = true);
     }
-    final app = MeluneAppScope.of(context);
+    final app = _boundApp ?? MeluneAppScope.of(context);
     if (widget.rankChart != null) {
       final list = await KugouApi.instance.getRankSongs(
         widget.rankChart!.rankId,
@@ -887,6 +949,7 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
 
   @override
   void dispose() {
+    _boundApp?.playlistCacheRevision.removeListener(_onDiskCacheHydrated);
     _filterCtrl.dispose();
     super.dispose();
   }
@@ -930,6 +993,15 @@ class _PcPlaylistViewState extends State<PcPlaylistView> {
       songs: songs,
       pc: widget.pc,
       filterQuery: _filter,
+      stickyTitle: title,
+      stickySubtitle: '${songs.length} 首曲目 · $sortLabel',
+      stickyCoverUrl: cover,
+      onStickyPlayAll: () {
+        if (songs.isNotEmpty) app.playQueue(songs, 0, resetSequentialMode: true);
+      },
+      onStickyShuffle: () {
+        if (songs.isNotEmpty) app.playQueue(songs, 0, shuffle: true);
+      },
       externalMultiSelect: _multiSelectMode,
       onMultiSelectChanged: (v) {
         if (mounted && _multiSelectMode != v) {

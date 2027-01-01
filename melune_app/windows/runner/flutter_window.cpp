@@ -30,6 +30,8 @@ bool FlutterWindow::OnCreate() {
 
   desktop_bridge_ = std::make_unique<DesktopWindowBridge>(
       this, flutter_controller_->engine());
+  plugin_js_engine_ = std::make_unique<PluginJsEngine>(
+      flutter_controller_->engine());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -44,6 +46,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  plugin_js_engine_.reset();
   desktop_bridge_.reset();
 
   if (flutter_controller_) {

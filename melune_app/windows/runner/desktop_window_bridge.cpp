@@ -162,12 +162,33 @@ bool TryGetInt64Arg(const flutter::EncodableMap* map,
   return false;
 }
 
+double GetDoubleArg(const flutter::EncodableMap* map,
+                    const char* key,
+                    double fallback) {
+  if (map == nullptr) {
+    return fallback;
+  }
+  const auto it = map->find(flutter::EncodableValue(key));
+  if (it == map->end()) {
+    return fallback;
+  }
+  if (const auto* dbl = std::get_if<double>(&it->second)) {
+    return std::isfinite(*dbl) ? *dbl : fallback;
+  }
+  const std::optional<int64_t> parsed = it->second.TryGetLongValue();
+  if (parsed.has_value()) {
+    return static_cast<double>(*parsed);
+  }
+  return fallback;
+}
+
 }  // namespace
 
 DesktopWindowBridge::DesktopWindowBridge(Win32Window* window,
                                          flutter::FlutterEngine* engine)
     : window_(window),
-      lyrics_window_(std::make_unique<DesktopLyricsWindow>()) {
+      lyrics_window_(std::make_unique<DesktopLyricsWindow>()),
+      taskbar_lyrics_window_(std::make_unique<TaskbarLyricsWindow>()) {
   if (window_ == nullptr || engine == nullptr ||
       engine->messenger() == nullptr) {
     return;
@@ -188,11 +209,27 @@ DesktopWindowBridge::DesktopWindowBridge(Win32Window* window,
       });
 
   window_->SetTrayActionCallback([this](const std::string& action) {
-    if (action == "quit" && lyrics_window_ != nullptr) {
-      lyrics_window_->Destroy();
+    if (action == "quit") {
+      if (lyrics_window_ != nullptr) {
+        lyrics_window_->Destroy();
+      }
+      if (taskbar_lyrics_window_ != nullptr) {
+        taskbar_lyrics_window_->Destroy();
+      }
     }
     NotifyTrayAction(action);
   });
+
+  if (taskbar_lyrics_window_ != nullptr) {
+    taskbar_lyrics_window_->SetActionCallback(
+        [this](const std::string& action) { NotifyTrayAction(action); });
+    taskbar_lyrics_window_->SetActivateMainCallback([this]() {
+      if (window_ != nullptr) {
+        window_->RestoreAndFocus();
+      }
+      NotifyTrayAction("showWindow");
+    });
+  }
 }
 
 DesktopWindowBridge::~DesktopWindowBridge() {
@@ -203,6 +240,12 @@ DesktopWindowBridge::~DesktopWindowBridge() {
   if (channel_ != nullptr) {
     channel_->SetMethodCallHandler(nullptr);
     channel_.reset();
+  }
+  if (taskbar_lyrics_window_ != nullptr) {
+    taskbar_lyrics_window_->SetActionCallback(nullptr);
+    taskbar_lyrics_window_->SetActivateMainCallback(nullptr);
+    taskbar_lyrics_window_->Destroy();
+    taskbar_lyrics_window_.reset();
   }
   if (lyrics_window_ != nullptr) {
     lyrics_window_->Destroy();
@@ -249,6 +292,9 @@ void DesktopWindowBridge::HandleMethodCall(
   }
 
   if (method == "quitApp") {
+    if (taskbar_lyrics_window_ != nullptr) {
+      taskbar_lyrics_window_->Destroy();
+    }
     if (lyrics_window_ != nullptr) {
       lyrics_window_->Destroy();
     }
@@ -293,6 +339,12 @@ void DesktopWindowBridge::HandleMethodCall(
     response[flutter::EncodableValue("lyricsLocked")] =
         flutter::EncodableValue(lyrics_window_ != nullptr &&
                                 lyrics_window_->IsLocked());
+    response[flutter::EncodableValue("taskbarLyricsVisible")] =
+        flutter::EncodableValue(taskbar_lyrics_window_ != nullptr &&
+                                taskbar_lyrics_window_->IsVisible());
+    response[flutter::EncodableValue("taskbarLyricsLocked")] =
+        flutter::EncodableValue(taskbar_lyrics_window_ != nullptr &&
+                                taskbar_lyrics_window_->IsLocked());
     result->Success(flutter::EncodableValue(response));
     return;
   }
@@ -341,6 +393,13 @@ void DesktopWindowBridge::HandleMethodCall(
     return;
   }
 
+  if (method == "setWindowBackdrop") {
+    const std::string mode = GetStringArg(args, "mode", "album");
+    const bool applied = window_->SetBackdropMode(mode);
+    result->Success(flutter::EncodableValue(applied));
+    return;
+  }
+
   if (method == "updateTrayState") {
     const std::wstring title = Utf16FromUtf8(GetStringArg(args, "title"));
     const std::wstring artist = Utf16FromUtf8(GetStringArg(args, "artist"));
@@ -364,6 +423,45 @@ void DesktopWindowBridge::HandleMethodCall(
       lyrics_window_->UpdateContent(visible, locked, dual_line, line, sub_line,
                                     accent_argb);
       window_->SetTrayLyricsVisible(lyrics_window_->IsVisible());
+    }
+    result->Success(flutter::EncodableValue(true));
+    return;
+  }
+
+  if (method == "setTaskbarLyrics") {
+    if (taskbar_lyrics_window_ != nullptr) {
+      TaskbarLyricsWindow::Config cfg;
+      cfg.visible = GetBoolArg(args, "visible", false);
+      cfg.line = Utf16FromUtf8(GetStringArg(args, "line"));
+      cfg.sub_line = Utf16FromUtf8(GetStringArg(args, "subLine"));
+      cfg.progress = GetDoubleArg(args, "progress", -1.0);
+      cfg.is_playing = GetBoolArg(args, "isPlaying", false);
+      const int64_t accent_raw =
+          GetInt64Arg(args, "accentArgb", static_cast<int64_t>(0xFFFFFFFFu));
+      cfg.accent_argb = static_cast<uint32_t>(accent_raw & 0xFFFFFFFF);
+      cfg.position = GetStringArg(args, "position", "left");
+
+      int64_t width_raw = 340;
+      if (TryGetInt64Arg(args, "width", &width_raw)) {
+        cfg.width_dp =
+            static_cast<int>((std::clamp)(width_raw, int64_t{140}, int64_t{800}));
+      }
+      int64_t offset_raw = 0;
+      if (TryGetInt64Arg(args, "offsetX", &offset_raw)) {
+        cfg.offset_x_dp = static_cast<int>(
+            (std::clamp)(offset_raw, int64_t{-2000}, int64_t{2000}));
+      }
+      int64_t font_raw = 14;
+      if (TryGetInt64Arg(args, "fontSize", &font_raw)) {
+        cfg.font_size_dp =
+            static_cast<int>((std::clamp)(font_raw, int64_t{10}, int64_t{24}));
+      }
+
+      cfg.dual_line = GetBoolArg(args, "dualLine", true);
+      cfg.locked = GetBoolArg(args, "locked", false);
+      cfg.auto_hide_fullscreen = GetBoolArg(args, "autoHideFullscreen", true);
+
+      taskbar_lyrics_window_->UpdateConfig(cfg);
     }
     result->Success(flutter::EncodableValue(true));
     return;

@@ -8,6 +8,7 @@
 #include <flutter_windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cwchar>
 
@@ -25,6 +26,89 @@ namespace {
 
 constexpr DWORD kDwmCornerDoNotRound = 1;
 constexpr DWORD kDwmCornerRound = 2;
+
+// Windows 11 22H2+ DWM system backdrop constants (dwmapi.h enum values).
+constexpr DWORD kDwmwaSystemBackdropType = 38;  // DWMWA_SYSTEMBACKDROP_TYPE
+constexpr DWORD kDwmsbtNone = 1;                // DWMSBT_NONE
+constexpr DWORD kDwmsbtMainWindow = 2;          // DWMSBT_MAINWINDOW (Mica)
+constexpr DWORD kDwmsbtTransientWindow = 3;     // DWMSBT_TRANSIENTWINDOW (Acrylic)
+constexpr DWORD kDwmsbtTabbedWindow = 4;        // DWMSBT_TABBEDWINDOW (Mica Alt)
+
+// Windows 10 SetWindowCompositionAttribute fallback definitions.
+constexpr DWORD kWcaAccentPolicy = 19;
+constexpr int kAccentDisabled = 0;
+constexpr int kAccentEnableAcrylicBlurBehind = 4;
+constexpr DWORD kAccentFlagAllowGradientColor = 2;
+
+struct AccentPolicy {
+  int accent_state;
+  DWORD accent_flags;
+  DWORD gradient_color;  // 0xAABBGGRR
+  int animation_id;
+};
+
+struct WindowCompositionAttribData {
+  DWORD attrib;
+  PVOID data;
+  SIZE_T size_of_data;
+};
+
+using SetWindowCompositionAttributeFn =
+    BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
+
+std::string NormalizeBackdropMode(const std::string& mode) {
+  std::string lower;
+  lower.reserve(mode.size());
+  for (unsigned char ch : mode) {
+    lower.push_back(static_cast<char>(std::tolower(ch)));
+  }
+  if (lower == "acrylic" || lower == "mica" || lower == "album" ||
+      lower == "solid") {
+    return lower;
+  }
+  return "album";
+}
+
+bool ApplyWin10CompositionAccent(HWND hwnd,
+                                 bool enable,
+                                 bool is_dark,
+                                 bool is_mica) {
+  if (hwnd == nullptr) {
+    return false;
+  }
+  HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (user32 == nullptr) {
+    return false;
+  }
+  auto set_wca = reinterpret_cast<SetWindowCompositionAttributeFn>(
+      GetProcAddress(user32, "SetWindowCompositionAttribute"));
+  if (set_wca == nullptr) {
+    return false;
+  }
+
+  AccentPolicy policy{};
+  if (enable) {
+    policy.accent_state = kAccentEnableAcrylicBlurBehind;
+    policy.accent_flags = kAccentFlagAllowGradientColor;
+    // Format: 0xAABBGGRR. Non-zero alpha is required on Win10 for acrylic.
+    if (is_dark) {
+      policy.gradient_color = is_mica ? 0xB8201A16u : 0x8C1C1614u;
+    } else {
+      policy.gradient_color = is_mica ? 0xB8F8F4F2u : 0x99FAF6F4u;
+    }
+  } else {
+    policy.accent_state = kAccentDisabled;
+    policy.accent_flags = 0;
+    policy.gradient_color = 0;
+  }
+  policy.animation_id = 0;
+
+  WindowCompositionAttribData data{};
+  data.attrib = kWcaAccentPolicy;
+  data.data = &policy;
+  data.size_of_data = sizeof(policy);
+  return set_wca(hwnd, &data) != FALSE;
+}
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 constexpr const wchar_t kDefaultTrayTooltip[] = L"\u5F25\u97F3 \u00B7 MELUNE";
@@ -311,7 +395,10 @@ LRESULT Win32Window::MessageHandler(HWND hwnd,
       return HitTestResizeBorder(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
 
     case WM_DWMCOMPOSITIONCHANGED:
-      ApplyFramelessFrame(hwnd, !is_fullscreen_);
+      ApplyFramelessFrame(hwnd, !is_fullscreen_, native_backdrop_active_);
+      if (backdrop_mode_ == "acrylic" || backdrop_mode_ == "mica") {
+        ApplyBackdropModeInternal(backdrop_mode_);
+      }
       return 0;
 
     case WM_CLOSE: {
@@ -418,6 +505,9 @@ LRESULT Win32Window::MessageHandler(HWND hwnd,
                               sizeof(enable_dark));
       } else {
         UpdateTheme(hwnd);
+      }
+      if (backdrop_mode_ == "acrylic" || backdrop_mode_ == "mica") {
+        ApplyBackdropModeInternal(backdrop_mode_);
       }
       return 0;
 
@@ -592,7 +682,7 @@ bool Win32Window::SetFullscreen(bool enabled) {
     SetWindowLongPtrW(
         window_handle_, GWL_STYLE,
         saved_fullscreen_style_ & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
-    ApplyFramelessFrame(window_handle_, false);
+    ApplyFramelessFrame(window_handle_, false, native_backdrop_active_);
     SetWindowPos(window_handle_, HWND_TOP, static_cast<int>(mi.rcMonitor.left),
                  static_cast<int>(mi.rcMonitor.top),
                  static_cast<int>(mi.rcMonitor.right - mi.rcMonitor.left),
@@ -609,7 +699,7 @@ bool Win32Window::SetFullscreen(bool enabled) {
     if (has_saved_fullscreen_placement_) {
       SetWindowPlacement(window_handle_, &saved_fullscreen_placement_);
     }
-    ApplyFramelessFrame(window_handle_, true);
+    ApplyFramelessFrame(window_handle_, true, native_backdrop_active_);
     SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
                      SWP_FRAMECHANGED);
@@ -788,7 +878,96 @@ void Win32Window::SetDarkMode(bool dark) {
     const BOOL enable_dark = dark ? TRUE : FALSE;
     DwmSetWindowAttribute(window_handle_, DWMWA_USE_IMMERSIVE_DARK_MODE,
                           &enable_dark, sizeof(enable_dark));
+    if (backdrop_mode_ == "acrylic" || backdrop_mode_ == "mica") {
+      ApplyBackdropModeInternal(backdrop_mode_);
+    }
   }
+}
+
+bool Win32Window::SetBackdropMode(const std::string& mode) {
+  const std::string normalized = NormalizeBackdropMode(mode);
+  backdrop_mode_ = normalized;
+  return ApplyBackdropModeInternal(normalized);
+}
+
+bool Win32Window::IsDarkModeEffective() const {
+  if (has_explicit_dark_mode_) {
+    return explicit_dark_mode_;
+  }
+  DWORD light_mode = 0;
+  DWORD light_mode_size = sizeof(light_mode);
+  const LSTATUS result = RegGetValueW(
+      HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
+      kGetPreferredBrightnessRegValue, RRF_RT_REG_DWORD, nullptr, &light_mode,
+      &light_mode_size);
+  if (result == ERROR_SUCCESS) {
+    return light_mode == 0;
+  }
+  return true;
+}
+
+bool Win32Window::ApplyBackdropModeInternal(
+    const std::string& normalized_mode) {
+  if (window_handle_ == nullptr) {
+    native_backdrop_active_ = false;
+    return false;
+  }
+
+  const bool want_acrylic = (normalized_mode == "acrylic");
+  const bool want_mica = (normalized_mode == "mica");
+
+  if (want_acrylic || want_mica) {
+    // Extend DWM glass sheet into entire client area so hardware Acrylic / Mica
+    // shows cleanly behind translucent Flutter layers.
+    ApplyFramelessFrame(window_handle_, !is_fullscreen_, true);
+
+    const DWORD backdrop_type =
+        want_acrylic ? kDwmsbtTransientWindow : kDwmsbtMainWindow;
+    const HRESULT hr = DwmSetWindowAttribute(
+        window_handle_, kDwmwaSystemBackdropType, &backdrop_type,
+        sizeof(backdrop_type));
+    if (SUCCEEDED(hr)) {
+      if (using_composition_accent_) {
+        ApplyWin10CompositionAccent(window_handle_, false, false, false);
+        using_composition_accent_ = false;
+      }
+      native_backdrop_active_ = true;
+      SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                       SWP_FRAMECHANGED);
+      return true;
+    }
+
+    // Fallback for Windows 10 (< 22621) via SetWindowCompositionAttribute.
+    const bool dark = IsDarkModeEffective();
+    if (ApplyWin10CompositionAccent(window_handle_, true, dark, want_mica)) {
+      using_composition_accent_ = true;
+      native_backdrop_active_ = true;
+      return true;
+    }
+
+    // OS does not support native backdrop; restore standard 1px frameless
+    // margins so Win11 rounded corners and shadow remain intact.
+    using_composition_accent_ = false;
+    native_backdrop_active_ = false;
+    ApplyFramelessFrame(window_handle_, !is_fullscreen_, false);
+    return false;
+  }
+
+  // "album" or "solid": reset DWM system backdrop and Win10 composition accent.
+  const DWORD none_backdrop = kDwmsbtNone;
+  (void)DwmSetWindowAttribute(window_handle_, kDwmwaSystemBackdropType,
+                              &none_backdrop, sizeof(none_backdrop));
+  ApplyWin10CompositionAccent(window_handle_, false, false, false);
+  using_composition_accent_ = false;
+  native_backdrop_active_ = false;
+
+  // Restore standard 1px margin keeping Win11 rounded corners + shadow intact.
+  ApplyFramelessFrame(window_handle_, !is_fullscreen_, false);
+  SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+  return false;
 }
 
 void Win32Window::UpdateTrayState(const std::wstring& title,
@@ -827,7 +1006,10 @@ void Win32Window::RestoreAndFocus() {
 
 bool Win32Window::OnCreate() {
   taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
-  ApplyFramelessFrame(window_handle_, true);
+  ApplyFramelessFrame(window_handle_, true, native_backdrop_active_);
+  if (backdrop_mode_ == "acrylic" || backdrop_mode_ == "mica") {
+    ApplyBackdropModeInternal(backdrop_mode_);
+  }
   SetWindowPos(window_handle_, nullptr, 0, 0, 0, 0,
                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                    SWP_NOACTIVATE);
@@ -856,11 +1038,14 @@ void Win32Window::UpdateTheme(HWND const window) {
 }
 
 // static
-void Win32Window::ApplyFramelessFrame(HWND const window, bool rounded_corners) {
+void Win32Window::ApplyFramelessFrame(HWND const window,
+                                      bool rounded_corners,
+                                      bool extend_full_frame) {
   if (window == nullptr) {
     return;
   }
-  const MARGINS margins = {0, 0, 0, 1};
+  const MARGINS margins =
+      extend_full_frame ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 1};
   DwmExtendFrameIntoClientArea(window, &margins);
 
   const DWORD corner_pref =

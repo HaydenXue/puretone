@@ -90,6 +90,7 @@ class Win32Window {
   bool ShouldHideToTrayOnClose() const;
 
   void SetDarkMode(bool dark);
+  bool SetBackdropMode(const std::string& mode);
   void UpdateTrayState(const std::wstring& title,
                        const std::wstring& artist,
                        bool is_playing);
@@ -129,7 +130,12 @@ class Win32Window {
 
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
   static void UpdateTheme(HWND const window);
-  static void ApplyFramelessFrame(HWND const window, bool rounded_corners);
+  static void ApplyFramelessFrame(HWND const window,
+                                  bool rounded_corners,
+                                  bool extend_full_frame = false);
+
+  bool IsDarkModeEffective() const;
+  bool ApplyBackdropModeInternal(const std::string& normalized_mode);
 
   LRESULT HitTestResizeBorder(int screen_x, int screen_y) const noexcept;
   void CreateTrayIcon();
@@ -147,6 +153,10 @@ class Win32Window {
 
   bool has_explicit_dark_mode_ = false;
   bool explicit_dark_mode_ = true;
+
+  std::string backdrop_mode_ = "album";
+  bool native_backdrop_active_ = false;
+  bool using_composition_accent_ = false;
 
   bool tray_icon_added_ = false;
   bool tray_is_playing_ = false;

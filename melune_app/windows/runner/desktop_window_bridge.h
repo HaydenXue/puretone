@@ -9,11 +9,13 @@
 #include <string>
 
 #include "desktop_lyrics_window.h"
+#include "taskbar_lyrics_window.h"
 #include "win32_window.h"
 
 // Bridges Flutter Dart UI on `com.xhd2005.puretone.v3/window` with Win32
-// frameless window chrome, system tray, native folder picker, external URL
-// launcher, and the layered transparent desktop lyrics window.
+// frameless window chrome, DWM Acrylic/Mica backdrop, system tray, native
+// folder/file pickers, external URL launcher, desktop floating lyrics, and
+// Windows taskbar lyrics.
 class DesktopWindowBridge {
  public:
   DesktopWindowBridge(Win32Window* window, flutter::FlutterEngine* engine);
@@ -40,6 +42,7 @@ class DesktopWindowBridge {
 
   Win32Window* window_ = nullptr;
   std::unique_ptr<DesktopLyricsWindow> lyrics_window_;
+  std::unique_ptr<TaskbarLyricsWindow> taskbar_lyrics_window_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 };
 
