@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:melune_v3/config/compliance_clauses.dart';
 import 'package:melune_v3/config/edition_config.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/update/ota_update_service.dart';
@@ -43,6 +44,10 @@ class MeluneStartupGuards extends StatefulWidget {
   /// Allows existing widget tests to bypass startup modals cleanly; dedicated beta.9 tests
   /// render `MeluneStartupGuards` / dialogs with `disableInTests = false`.
   static bool disableInTests = false;
+
+  /// Broadcasts whenever a blocking startup modal closes so TV / Keyboard shells
+  /// immediately reclaim primary focus (Fixes Issue #158 post-disclaimer lost focus).
+  static final ValueNotifier<int> modalDismissedSignal = ValueNotifier<int>(0);
 
   final Widget child;
   final Duration autoCheckDelay;
@@ -144,19 +149,24 @@ class _MeluneStartupGuardsState extends State<MeluneStartupGuards> {
             onAccept: () {
               MeluneNativeSystem.instance.haptic('success');
               app.acceptComplianceDisclaimer(OtaUpdateService.currentVersion);
+              MeluneStartupGuards.modalDismissedSignal.value++;
             },
             onDecline: () => SystemNavigator.pop(),
           ),
         if (showUpdate)
           MeluneAutoUpdateDialog(
             release: _pendingUpdate!,
-            onDismiss: () => setState(() => _pendingUpdate = null),
+            onDismiss: () {
+              setState(() => _pendingUpdate = null);
+              MeluneStartupGuards.modalDismissedSignal.value++;
+            },
             onIgnoreVersion: () {
               final ignoredVer = _pendingUpdate?.cleanVersion ?? '';
               if (ignoredVer.isNotEmpty) {
                 app.ignoreUpdateVersion(ignoredVer);
               }
               setState(() => _pendingUpdate = null);
+              MeluneStartupGuards.modalDismissedSignal.value++;
               if (ignoredVer.isNotEmpty) {
                 app.showToast('已忽略 v$ignoredVer，可在「关于」中手动检查更新');
               }
@@ -188,29 +198,8 @@ class MeluneComplianceDisclaimerDialog extends StatefulWidget {
 class _MeluneComplianceDisclaimerDialogState
     extends State<MeluneComplianceDisclaimerDialog> {
   final FocusNode _acceptFocusNode = FocusNode(debugLabel: 'compliance_accept');
-
-  static const List<({String title, String body})> _clauses = [
-    (
-      title: '1. 开源学习定位与非商业声明',
-      body: '弥音（MELUNE）为完全免费、开源的跨平台播放器学习与技术交流项目，不内置任何收费项目、广告或商业分发行为；严禁将本软件用于任何商业用途或非法传播。',
-    ),
-    (
-      title: '2. 音频版权与个人账号合规',
-      body: '本软件不托管、不存储、不分发任何受版权保护的音频或歌词文件。在线曲库播放严格基于用户本人合法登录的第三方账号权限，音频与歌词版权归原权利人及平台所有，请支持正版音乐。',
-    ),
-    (
-      title: '3. 本地文件与扩展生态（melune-ext/v1）独立性',
-      body: '弥音仅提供开放插件协议与隔离沙箱，任何第三方扩展插件及外部自定义音源均由对应开发者独立维护。用户自行安装和使用第三方插件所产生的一切法律与合规责任由用户自行承担。',
-    ),
-    (
-      title: '4. 隐私保护与凭证安全',
-      body: '你的账号凭据、收藏歌单与听歌统计均仅保存在本机（或由你主动配置的个人 WebDAV / 局域网弥音接力设备中），弥音不会向任何作者自建服务器收集或上传个人隐私数据。',
-    ),
-    (
-      title: '5. 免责与版本确认说明',
-      body: '为保障合规透明，首次安装及每次版本更新后首次打开均需重新确认本声明。继续使用即表示你已完整阅读、理解并同意上述全部条款；如不同意请点击退出并卸载本软件。',
-    ),
-  ];
+  final FocusNode _declineFocusNode = FocusNode(debugLabel: 'compliance_decline');
+  final ScrollController _scrollCtrl = ScrollController();
 
   @override
   void initState() {
@@ -225,7 +214,22 @@ class _MeluneComplianceDisclaimerDialogState
   @override
   void dispose() {
     _acceptFocusNode.dispose();
+    _declineFocusNode.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _scrollClausesBy(double delta) {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    final next = (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    unawaited(
+      _scrollCtrl.animateTo(
+        next,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   @override
@@ -234,7 +238,7 @@ class _MeluneComplianceDisclaimerDialogState
     final accent = ApplePalette.accent(context);
     final isDesktopOs =
         !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-    final maxW = MediaQuery.sizeOf(context).width >= 760 ? 540.0 : 420.0;
+    final maxW = MediaQuery.sizeOf(context).width >= 760 ? 580.0 : 430.0;
 
     final cardContent = Column(
       mainAxisSize: MainAxisSize.min,
@@ -259,7 +263,7 @@ class _MeluneComplianceDisclaimerDialogState
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '弥音 · MELUNE v${widget.version} · 更新后首次启动确认',
+                    '弥音 · MELUNE v${widget.version} · 共 ${kMeluneComplianceClauses.length} 条 · 更新后首次启动确认',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -274,7 +278,7 @@ class _MeluneComplianceDisclaimerDialogState
         const SizedBox(height: 14),
         Flexible(
           child: Container(
-            constraints: const BoxConstraints(maxHeight: 330),
+            constraints: const BoxConstraints(maxHeight: 380),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: dark ? const Color(0x52090B12) : const Color(0xFFF3F5FA),
@@ -285,28 +289,62 @@ class _MeluneComplianceDisclaimerDialogState
               ),
             ),
             child: SingleChildScrollView(
+              controller: _scrollCtrl,
               physics: const BouncingScrollPhysics(),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < _clauses.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 12),
-                    Text(
-                      _clauses[i].title,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: ApplePalette.label(context),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _clauses[i].body,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.5,
-                        color: ApplePalette.secondaryLabel(context),
-                      ),
+                  for (var i = 0; i < kMeluneComplianceClauses.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 13),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 20,
+                          height: 20,
+                          margin: const EdgeInsets.only(top: 1, right: 8),
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: dark ? 0.22 : 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '${i + 1}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                kMeluneComplianceClauses[i].title.replaceFirst(
+                                  RegExp(r'^\d+\.\s*'),
+                                  '',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: ApplePalette.label(context),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                kMeluneComplianceClauses[i].body,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.55,
+                                  color: ApplePalette.secondaryLabel(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ],
@@ -314,61 +352,176 @@ class _MeluneComplianceDisclaimerDialogState
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '继续使用即表示已阅读并同意全部 ${kMeluneComplianceClauses.length} 项条款',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: ApplePalette.tertiaryLabel(context),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: () => unawaited(
+                MeluneNativeSystem.instance.openExternalUrl(kMeluneGithubRepoUrl),
+              ),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Text(
+                  '查看开源仓库 (GitHub) ›',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         Row(
           children: [
             Expanded(
               flex: 4,
-              child: AppleGlassPillButton(
-                label: '不同意并退出',
-                height: 44,
-                fontSize: 13.5,
-                onTap: widget.onDecline,
+              child: Actions(
+                actions: <Type, Action<Intent>>{
+                  ActivateIntent: CallbackAction<ActivateIntent>(
+                    onInvoke: (_) {
+                      widget.onDecline();
+                      return null;
+                    },
+                  ),
+                },
+                child: Focus(
+                  focusNode: _declineFocusNode,
+                  onKeyEvent: (_, ev) {
+                    if (ev is! KeyDownEvent && ev is! KeyRepeatEvent) {
+                      return KeyEventResult.ignored;
+                    }
+                    if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+                      _scrollClausesBy(-120);
+                      return KeyEventResult.handled;
+                    }
+                    if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+                      _scrollClausesBy(120);
+                      return KeyEventResult.handled;
+                    }
+                    if (ev.logicalKey == LogicalKeyboardKey.arrowRight) {
+                      _acceptFocusNode.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    if (ev is KeyDownEvent &&
+                        (ev.logicalKey == LogicalKeyboardKey.select ||
+                            ev.logicalKey == LogicalKeyboardKey.enter ||
+                            ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                            ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                            ev.logicalKey == LogicalKeyboardKey.space)) {
+                      widget.onDecline();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  child: Builder(
+                    builder: (btnCtx) {
+                      final focused = Focus.of(btnCtx).hasFocus;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          border: focused
+                              ? Border.all(
+                                  color: accent.withValues(alpha: 0.9),
+                                  width: 2,
+                                )
+                              : null,
+                        ),
+                        child: AppleGlassPillButton(
+                          label: '不同意并退出',
+                          height: 44,
+                          fontSize: 13.5,
+                          onTap: widget.onDecline,
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
               flex: 6,
-              child: Focus(
-                focusNode: _acceptFocusNode,
-                autofocus: true,
-                onKeyEvent: (_, ev) {
-                  if (ev is KeyDownEvent &&
-                      (ev.logicalKey == LogicalKeyboardKey.select ||
-                          ev.logicalKey == LogicalKeyboardKey.enter ||
-                          ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                          ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
-                          ev.logicalKey == LogicalKeyboardKey.space)) {
-                    widget.onAccept();
-                    return KeyEventResult.handled;
-                  }
-                  return KeyEventResult.ignored;
+              child: Actions(
+                actions: <Type, Action<Intent>>{
+                  ActivateIntent: CallbackAction<ActivateIntent>(
+                    onInvoke: (_) {
+                      widget.onAccept();
+                      return null;
+                    },
+                  ),
                 },
-                child: Builder(
-                  builder: (btnCtx) {
-                    final focused = Focus.of(btnCtx).hasFocus;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(999),
-                        border: focused
-                            ? Border.all(
-                                color: accent.withValues(alpha: 0.9),
-                                width: 2,
-                              )
-                            : null,
-                      ),
-                      child: AppleGlassPillButton(
-                        key: const ValueKey('compliance_accept_btn'),
-                        icon: CupertinoIcons.checkmark_shield_fill,
-                        label: '我已阅读并同意',
-                        accentFill: true,
-                        height: 44,
-                        fontSize: 14,
-                        onTap: widget.onAccept,
-                      ),
-                    );
+                child: Focus(
+                  focusNode: _acceptFocusNode,
+                  autofocus: true,
+                  onKeyEvent: (_, ev) {
+                    if (ev is! KeyDownEvent && ev is! KeyRepeatEvent) {
+                      return KeyEventResult.ignored;
+                    }
+                    if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
+                      _scrollClausesBy(-120);
+                      return KeyEventResult.handled;
+                    }
+                    if (ev.logicalKey == LogicalKeyboardKey.arrowDown) {
+                      _scrollClausesBy(120);
+                      return KeyEventResult.handled;
+                    }
+                    if (ev.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                      _declineFocusNode.requestFocus();
+                      return KeyEventResult.handled;
+                    }
+                    if (ev is KeyDownEvent &&
+                        (ev.logicalKey == LogicalKeyboardKey.select ||
+                            ev.logicalKey == LogicalKeyboardKey.enter ||
+                            ev.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                            ev.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                            ev.logicalKey == LogicalKeyboardKey.space)) {
+                      widget.onAccept();
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
                   },
+                  child: Builder(
+                    builder: (btnCtx) {
+                      final focused = Focus.of(btnCtx).hasFocus;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          border: focused
+                              ? Border.all(
+                                  color: accent.withValues(alpha: 0.9),
+                                  width: 2,
+                                )
+                              : null,
+                        ),
+                        child: AppleGlassPillButton(
+                          key: const ValueKey('compliance_accept_btn'),
+                          icon: CupertinoIcons.checkmark_shield_fill,
+                          label: '我已阅读并同意',
+                          accentFill: true,
+                          height: 44,
+                          fontSize: 14,
+                          onTap: widget.onAccept,
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -384,29 +537,32 @@ class _MeluneComplianceDisclaimerDialogState
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: maxW),
-              child: isDesktopOs
-                  ? PcGlassSurface(
-                      borderRadius: AppleSurfaceTokens.radiusSheet,
-                      blurSigma: 20,
-                      padding: const EdgeInsets.all(22),
-                      child: cardContent,
-                    )
-                  : Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: ApplePalette.sheetBg(context),
-                        borderRadius:
-                            BorderRadius.circular(AppleSurfaceTokens.radiusSheet),
-                        border: Border.all(
-                          color: AppleSurfaceTokens.softBorder(context),
-                          width: 0.9,
+            child: _StartupModalEntrance(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxW),
+                child: isDesktopOs
+                    ? PcGlassSurface(
+                        borderRadius: AppleSurfaceTokens.radiusSheet,
+                        blurSigma: 20,
+                        padding: const EdgeInsets.all(22),
+                        child: cardContent,
+                      )
+                    : Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: ApplePalette.sheetBg(context),
+                          borderRadius: BorderRadius.circular(
+                            AppleSurfaceTokens.radiusSheet,
+                          ),
+                          border: Border.all(
+                            color: AppleSurfaceTokens.softBorder(context),
+                            width: 0.9,
+                          ),
+                          boxShadow: AppleSurfaceTokens.elevatedShadows(context),
                         ),
-                        boxShadow: AppleSurfaceTokens.elevatedShadows(context),
+                        child: cardContent,
                       ),
-                      child: cardContent,
-                    ),
+              ),
             ),
           ),
         ),
@@ -695,30 +851,60 @@ class _MeluneAutoUpdateDialogState extends State<MeluneAutoUpdateDialog> {
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: isDesktopOs
-                  ? PcGlassSurface(
-                      borderRadius: AppleSurfaceTokens.radiusSheet,
-                      blurSigma: 20,
-                      padding: const EdgeInsets.all(22),
-                      child: cardContent,
-                    )
-                  : Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: ApplePalette.sheetBg(context),
-                        borderRadius:
-                            BorderRadius.circular(AppleSurfaceTokens.radiusSheet),
-                        border: Border.all(
-                          color: AppleSurfaceTokens.softBorder(context),
-                          width: 0.9,
+            child: _StartupModalEntrance(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: isDesktopOs
+                    ? PcGlassSurface(
+                        borderRadius: AppleSurfaceTokens.radiusSheet,
+                        blurSigma: 20,
+                        padding: const EdgeInsets.all(22),
+                        child: cardContent,
+                      )
+                    : Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: ApplePalette.sheetBg(context),
+                          borderRadius: BorderRadius.circular(
+                            AppleSurfaceTokens.radiusSheet,
+                          ),
+                          border: Border.all(
+                            color: AppleSurfaceTokens.softBorder(context),
+                            width: 0.9,
+                          ),
+                          boxShadow: AppleSurfaceTokens.elevatedShadows(context),
                         ),
-                        boxShadow: AppleSurfaceTokens.elevatedShadows(context),
+                        child: cardContent,
                       ),
-                      child: cardContent,
-                    ),
+              ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Apple-grade GPU modal entrance (200ms subtle scale 0.95 -> 1.0 + fade + 8px rise).
+class _StartupModalEntrance extends StatelessWidget {
+  const _StartupModalEntrance({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 200),
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+      child: child,
+      builder: (_, t, c) => Opacity(
+        opacity: t.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(0, (1.0 - t) * 10.0),
+          child: Transform.scale(
+            scale: 0.95 + 0.05 * t,
+            child: c,
           ),
         ),
       ),

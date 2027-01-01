@@ -16,6 +16,7 @@ import 'package:melune_v3/ui/now_playing/krc_lyrics_view.dart';
 import 'package:melune_v3/ui/sheets/account_settings_sheet.dart';
 import 'package:melune_v3/ui/sheets/audio_effect_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
+import 'package:melune_v3/ui/widgets/startup_modals.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:qr/qr.dart';
 
@@ -42,7 +43,8 @@ class MeluneTvShell extends StatefulWidget {
   State<MeluneTvShell> createState() => _MeluneTvShellState();
 }
 
-class _MeluneTvShellState extends State<MeluneTvShell> {
+class _MeluneTvShellState extends State<MeluneTvShell>
+    with WidgetsBindingObserver {
   // 0=正在播放, 1=首页, 2=资料库, 3=搜索, 4=手机接力
   late int _tab = widget.initialTab.clamp(0, 4);
   bool _topBarHidden = false;
@@ -55,7 +57,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   List<Song> _openPlaylistTracks = const [];
   bool _loadingPlaylist = false;
 
-  // TV Focus Nodes (Fixes Issue #140 XGIMI H3 / Android 8.0 TV remote unresponsive!)
+  // TV Focus Nodes (Fixes Issues #140, #151 & #158 on Android 8–10 OEM TVs & projectors)
   final FocusNode _rootFocusNode = FocusNode(debugLabel: 'tv_root_focus');
   final FocusNode _progressFocusNode = FocusNode(debugLabel: 'tv_progress_focus');
   final FocusNode _searchFieldFocus = FocusNode(debugLabel: 'tv_search_field');
@@ -63,9 +65,19 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     5,
     (i) => FocusNode(debugLabel: 'tv_tab_focus_$i'),
   );
-  StreamSubscription<({String key, bool repeat})>? _tvKeySub;
-  DateTime _lastFlutterKeyAt = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<({String key, bool repeat, int keyCode, String type})>?
+      _tvKeySub;
+  DateTime _lastFlutterEffectAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _searchFieldFocused = false;
+  bool _focusRecoveryScheduled = false;
+
+  // Lightweight TV Remote Diagnostic Telemetry (Issue #158)
+  String _diagFocusLabel = 'tv_tab_focus_1';
+  String _diagLastKey = '等待遥控器按键…';
+  String _diagLastSource = '—';
+  int _diagLastKeyCode = 0;
+  int _diagEventCount = 0;
+
   static const List<String> _tvPresetNames = [
     '客厅电视',
     '卧室电视',
@@ -84,16 +96,76 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _connect.addListener(_onConnectTick);
     _searchFieldFocus.addListener(_onSearchFieldFocusChange);
+    FocusManager.instance.addListener(_onGlobalFocusChanged);
+    MeluneStartupGuards.modalDismissedSignal.addListener(_onStartupModalDismissed);
     HardwareKeyboard.instance.addHandler(_recordFlutterHardwareKey);
     _tvKeySub = MeluneNativeSystem.instance.tvKeyFallbackStream.listen(
-      _onNativeTvKeyFallback,
+      _onNativeTvKeyEvent,
     );
+    _scheduleFocusRecovery(force: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _scheduleFocusRecovery();
+    }
+  }
+
+  void _onStartupModalDismissed() {
+    _scheduleFocusRecovery(force: true);
+  }
+
+  void _onGlobalFocusChanged() {
+    if (!mounted) return;
+    final primary = FocusManager.instance.primaryFocus;
+    final label = primary?.debugLabel ?? (primary == null ? 'null (无焦点)' : primary.runtimeType.toString());
+    if (primary != null && primary != _rootFocusNode) {
+      _lastFlutterEffectAt = DateTime.now();
+    }
+    final changed = label != _diagFocusLabel;
+    _diagFocusLabel = label;
+    if (changed && _tab == 4) {
+      setState(() {});
+    }
+    if (primary == null) {
+      _scheduleFocusRecovery();
+    }
+  }
+
+  void _scheduleFocusRecovery({bool force = false}) {
+    if (_focusRecoveryScheduled) return;
+    _focusRecoveryScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusRecoveryScheduled = false;
       if (!mounted) return;
-      _tabFocusNodes[_tab.clamp(0, _tabFocusNodes.length - 1)].requestFocus();
+      final primary = FocusManager.instance.primaryFocus;
+      if (force || primary == null || primary == _rootFocusNode) {
+        final target = _tabFocusNodes[_tab.clamp(0, _tabFocusNodes.length - 1)];
+        if (target.canRequestFocus) {
+          target.requestFocus();
+          _diagFocusLabel = target.debugLabel ?? 'tv_tab_focus_$_tab';
+          if (_tab == 4) setState(() {});
+        }
+      }
     });
+  }
+
+  void _recordDiagKey({
+    required String key,
+    required String source,
+    int keyCode = 0,
+  }) {
+    _diagLastKey = key;
+    _diagLastSource = source;
+    _diagLastKeyCode = keyCode;
+    _diagEventCount++;
+    if (mounted && _tab == 4) {
+      setState(() {});
+    }
   }
 
   void _onSearchFieldFocusChange() {
@@ -104,30 +176,46 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
 
   bool _recordFlutterHardwareKey(KeyEvent event) {
     if (event is KeyDownEvent || event is KeyRepeatEvent) {
-      _lastFlutterKeyAt = DateTime.now();
+      final keyLabel = event.logicalKey.keyLabel.isNotEmpty
+          ? event.logicalKey.keyLabel
+          : event.logicalKey.debugName ?? 'key';
+      _recordDiagKey(key: keyLabel, source: 'Flutter');
     }
     return false;
   }
 
-  void _onNativeTvKeyFallback(({String key, bool repeat}) ev) {
+  void _onNativeTvKeyEvent(
+    ({String key, bool repeat, int keyCode, String type}) ev,
+  ) {
     if (!mounted) return;
-    if (DateTime.now().difference(_lastFlutterKeyAt).inMilliseconds < 45) {
+    if (ev.type == 'focus') {
+      _scheduleFocusRecovery();
       return;
     }
-    handleNativeTvKey(ev.key, repeat: ev.repeat);
+    // If Flutter's native focus / action pipeline ALREADY produced a real UI effect
+    // within the last 110ms (focus moved, tab switched, modal handled, playback toggled),
+    // skip the mirrored native fallback to guarantee ZERO double-moves!
+    if (DateTime.now().difference(_lastFlutterEffectAt).inMilliseconds < 110) {
+      return;
+    }
+    handleNativeTvKey(ev.key, repeat: ev.repeat, keyCode: ev.keyCode);
   }
 
   void _handleTvBack(MeluneAppState app) {
+    _lastFlutterEffectAt = DateTime.now();
     if (_tab == 2 && _openPlaylist != null) {
       setState(() => _openPlaylist = null);
+      _scheduleFocusRecovery(force: true);
       return;
     }
     if (_tab != 0) {
       _selectTab(0, app);
+      _scheduleFocusRecovery(force: true);
       return;
     }
     if (_topBarHidden) {
       setState(() => _topBarHidden = false);
+      _scheduleFocusRecovery(force: true);
       return;
     }
     final now = DateTime.now();
@@ -139,12 +227,61 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
     }
   }
 
-  /// Native Android `dispatchKeyEvent` fallback router (Layer 2 of 3-layer TV fix).
-  /// Guarantees Android 8–10 OEM TV boxes (XGIMI / Dangbei / MiBox / Sony) never drop D-pad events!
-  void handleNativeTvKey(String key, {bool repeat = false}) {
+  /// Normalizes both canonical (`up`/`select`/`back`) and legacy (`ArrowUp`/`Enter`)
+  /// key strings so native Android & Flutter channels can never drift out of sync (#158).
+  static String normalizeTvKeyName(String raw) {
+    switch (raw) {
+      case 'up':
+      case 'ArrowUp':
+        return 'up';
+      case 'down':
+      case 'ArrowDown':
+        return 'down';
+      case 'left':
+      case 'ArrowLeft':
+        return 'left';
+      case 'right':
+      case 'ArrowRight':
+        return 'right';
+      case 'select':
+      case 'Enter':
+      case 'NumpadEnter':
+        return 'select';
+      case 'back':
+      case 'Back':
+      case 'Escape':
+        return 'back';
+      case 'menu':
+      case 'ContextMenu':
+        return 'menu';
+      case 'playPause':
+      case 'MediaPlayPause':
+        return 'playPause';
+      case 'next':
+      case 'MediaTrackNext':
+        return 'next';
+      case 'prev':
+      case 'MediaTrackPrevious':
+        return 'prev';
+      default:
+        return raw;
+    }
+  }
+
+  /// Native Android `dispatchKeyEvent` fallback router (Layer 2 of TV remote resilience).
+  /// Guarantees Android 8–10 OEM TV boxes & projectors (Amlogic mt5862 / XGIMI / Dangbei / Sony)
+  /// never drop D-pad, Select, Back, or NUMPAD_ENTER events!
+  void handleNativeTvKey(
+    String rawKey, {
+    bool repeat = false,
+    int keyCode = 0,
+  }) {
     if (!mounted) return;
     final app = MeluneAppScope.maybeOf(context);
     if (app == null) return;
+    final key = normalizeTvKeyName(rawKey);
+    _recordDiagKey(key: key, source: 'Native兜底', keyCode: keyCode);
+    _lastFlutterEffectAt = DateTime.now();
     final isPureCinema = _tab == 0 && _topBarHidden;
 
     switch (key) {
@@ -178,15 +315,17 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
 
     if (isPureCinema && (key == 'up' || key == 'left')) {
       setState(() => _topBarHidden = false);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _tabFocusNodes[_tab].requestFocus();
-      });
+      _scheduleFocusRecovery(force: true);
       return;
     }
 
     final primary = FocusManager.instance.primaryFocus;
     final unclaimed = primary == null || primary == _rootFocusNode;
     if (key == 'select') {
+      if (_searchFieldFocus.hasFocus) {
+        unawaited(_runTvSearch(_searchCtrl.text));
+        return;
+      }
       if (!unclaimed && primary.context != null) {
         final invoked = Actions.maybeInvoke<ActivateIntent>(
           primary.context!,
@@ -253,6 +392,10 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    FocusManager.instance.removeListener(_onGlobalFocusChanged);
+    MeluneStartupGuards.modalDismissedSignal
+        .removeListener(_onStartupModalDismissed);
     _cinemaAutoHideTimer?.cancel();
     _tvKeySub?.cancel();
     HardwareKeyboard.instance.removeHandler(_recordFlutterHardwareKey);
@@ -374,8 +517,21 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
         if (didPop) return;
         _handleTvBack(app);
       },
-      child: FocusTraversalGroup(
-        policy: ReadingOrderTraversalPolicy(),
+      child: Shortcuts(
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.arrowUp):
+              DirectionalFocusIntent(TraversalDirection.up),
+          SingleActivator(LogicalKeyboardKey.arrowDown):
+              DirectionalFocusIntent(TraversalDirection.down),
+          SingleActivator(LogicalKeyboardKey.arrowLeft):
+              DirectionalFocusIntent(TraversalDirection.left),
+          SingleActivator(LogicalKeyboardKey.arrowRight):
+              DirectionalFocusIntent(TraversalDirection.right),
+          SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+        },
         child: Focus(
           focusNode: _rootFocusNode,
           autofocus: true,
@@ -385,19 +541,19 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
             if (key == LogicalKeyboardKey.contextMenu ||
                 key == LogicalKeyboardKey.info ||
                 key == LogicalKeyboardKey.f1) {
+              _lastFlutterEffectAt = DateTime.now();
               _openAudioFxWithFocus(context);
               return KeyEventResult.handled;
             }
             if (isPureCinema &&
                 (key == LogicalKeyboardKey.arrowUp ||
                     key == LogicalKeyboardKey.arrowLeft)) {
+              _lastFlutterEffectAt = DateTime.now();
               setState(() => _topBarHidden = false);
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _tabFocusNodes[_tab].requestFocus();
-              });
+              _scheduleFocusRecovery(force: true);
               return KeyEventResult.handled;
             }
-            // Fallback D-pad recovery for Android 8.0 / XGIMI H3 TV remotes when no child holds focus (#140)
+            // Fallback D-pad recovery for Android 8–10 OEM TV remotes when no child holds focus (#140/#158)
             final primary = FocusManager.instance.primaryFocus;
             final focusUnclaimed = primary == null || primary == _rootFocusNode;
             if (focusUnclaimed &&
@@ -408,6 +564,7 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                     key == LogicalKeyboardKey.select ||
                     key == LogicalKeyboardKey.enter ||
                     key == LogicalKeyboardKey.numpadEnter)) {
+              _lastFlutterEffectAt = DateTime.now();
               if (_topBarHidden) {
                 setState(() => _topBarHidden = false);
               }
@@ -425,14 +582,17 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
               return KeyEventResult.handled;
             }
             if (key == LogicalKeyboardKey.mediaPlayPause) {
+              _lastFlutterEffectAt = DateTime.now();
               app.togglePlay();
               return KeyEventResult.handled;
             }
             if (key == LogicalKeyboardKey.mediaTrackNext) {
+              _lastFlutterEffectAt = DateTime.now();
               app.nextTrack();
               return KeyEventResult.handled;
             }
             if (key == LogicalKeyboardKey.mediaTrackPrevious) {
+              _lastFlutterEffectAt = DateTime.now();
               app.previousTrack();
               return KeyEventResult.handled;
             }
@@ -1367,8 +1527,11 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                           ],
                         ),
                       ],
-                      const SizedBox(height: 18),
-                      Row(
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -1388,7 +1551,6 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
                           _TvChipButton(
                             icon: CupertinoIcons.pencil,
                             label: '切换设备名',
@@ -1402,7 +1564,6 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                               );
                             },
                           ),
-                          const SizedBox(width: 10),
                           _TvChipButton(
                             icon: CupertinoIcons.refresh,
                             label: '刷新配对码',
@@ -1438,6 +1599,68 @@ class _MeluneTvShellState extends State<MeluneTvShell> {
                           ],
                         ),
                       ],
+                      const SizedBox(height: 18),
+                      // Lightweight TV Remote & Focus Diagnostic Strip (Issue #158)
+                      Container(
+                        key: const ValueKey('tv_remote_diagnostic_strip'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0x20FFFFFF),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0x28FFFFFF),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              CupertinoIcons.game_controller,
+                              size: 16,
+                              color: Color(0xFF7FA6FF),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    '遥控按键与焦点实时诊断',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '焦点：$_diagFocusLabel · 最近按键：$_diagLastKey${_diagLastKeyCode > 0 ? ' (code=$_diagLastKeyCode)' : ''} · 通道：$_diagLastSource · 计数：$_diagEventCount',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      height: 1.35,
+                                      color: Color(0xC6FFFFFF),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            _TvChipButton(
+                              icon: CupertinoIcons.scope,
+                              label: '重获焦点',
+                              onActivate: () {
+                                _scheduleFocusRecovery(force: true);
+                                app.showToast('已重置 TV 遥控器主焦点');
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),

@@ -7,6 +7,7 @@ import 'package:melune_v3/services/kugou/kugou_api.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -92,7 +93,7 @@ class _PcTitlebarState extends State<PcTitlebar> {
         key: const ValueKey('pc_titlebar'),
         height: 46,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+          padding: const EdgeInsets.fromLTRB(14, 2, 10, 0),
           child: Row(
             children: [
               // LEFT: Brand + Version Pill + Sidebar Toggle + History Back/Forward
@@ -141,22 +142,35 @@ class _PcTitlebarState extends State<PcTitlebar> {
 
               const Spacer(),
 
-              // CENTER: 360px Liquid Glass Inline Search Pill
+              // CENTER: 368px Apple Music macOS Tahoe Floating Glass Search Pill
               ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360, minWidth: 200),
+                constraints: const BoxConstraints(maxWidth: 368, minWidth: 200),
                 child: SizedBox(
                   height: 32,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11),
+                  child: AnimatedContainer(
+                    duration: PcPrismMotion.micro,
+                    curve: PcPrismMotion.easeApple,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: dark ? const Color(0x18FFFFFF) : const Color(0xCCFFFFFF),
+                      color: widget.searchFocusNode.hasFocus
+                          ? (dark ? const Color(0x26FFFFFF) : const Color(0xEEFFFFFF))
+                          : (dark ? const Color(0x18FFFFFF) : const Color(0xBEFFFFFF)),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(
                         color: widget.searchFocusNode.hasFocus
-                            ? accent.withValues(alpha: 0.65)
-                            : (dark ? const Color(0x1FFFFFFF) : const Color(0x1A0B0D14)),
-                        width: 0.8,
+                            ? accent.withValues(alpha: 0.72)
+                            : (dark ? const Color(0x24FFFFFF) : const Color(0x88FFFFFF)),
+                        width: widget.searchFocusNode.hasFocus ? 1.1 : 0.85,
                       ),
+                      boxShadow: widget.searchFocusNode.hasFocus
+                          ? [
+                              BoxShadow(
+                                color: accent.withValues(alpha: dark ? 0.24 : 0.14),
+                                blurRadius: 14,
+                                spreadRadius: -2,
+                              ),
+                            ]
+                          : null,
                     ),
                     child: Row(
                       children: [
@@ -254,67 +268,11 @@ class _PcTitlebarState extends State<PcTitlebar> {
               const SizedBox(width: 6),
 
               // Liquid Glass Account Capsule
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  key: const ValueKey('pc_account_capsule'),
-                  onTap: () => widget.pc.togglePopover(PcPopoverKind.account),
-                  child: Container(
-                    height: 30,
-                    padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
-                    decoration: BoxDecoration(
-                      color: widget.pc.activePopover == PcPopoverKind.account
-                          ? accent.withValues(alpha: 0.18)
-                          : (dark ? const Color(0x16FFFFFF) : const Color(0xC8FFFFFF)),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: dark ? const Color(0x1FFFFFFF) : const Color(0x160B0D14),
-                        width: 0.7,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (app.account != null && app.account!.avatarUrl.isNotEmpty)
-                          MeluneArtwork(
-                            url: app.account!.avatarUrl,
-                            size: 22,
-                            radius: 11,
-                            circular: true,
-                          )
-                        else
-                          Container(
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              color: accent.withValues(alpha: 0.2),
-                              shape: BoxShape.circle,
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              CupertinoIcons.person_fill,
-                              size: 12,
-                              color: accent,
-                            ),
-                          ),
-                        const SizedBox(width: 7),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 92),
-                          child: Text(
-                            app.isLoggedIn ? app.account!.nickname : '登录酷狗',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: ApplePalette.label(context),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              _TitlebarAccountCapsule(
+                active: widget.pc.activePopover == PcPopoverKind.account,
+                avatarUrl: app.account?.avatarUrl ?? '',
+                nickname: app.isLoggedIn ? app.account!.nickname : '登录酷狗',
+                onTap: () => widget.pc.togglePopover(PcPopoverKind.account),
               ),
 
               const SizedBox(width: 10),
@@ -390,14 +348,18 @@ class _TitlebarIconButtonState extends State<_TitlebarIconButton> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.enabled ? widget.onTap : null,
-        child: Container(
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
           width: 30,
           height: 28,
           decoration: BoxDecoration(
             color: _hovered && widget.enabled
-                ? (dark ? const Color(0x18FFFFFF) : const Color(0x100B0D14))
-                : const Color(0x00000000),
-            borderRadius: BorderRadius.circular(8),
+                ? (dark ? const Color(0x1EFFFFFF) : const Color(0x140B0D14))
+                : (widget.active
+                    ? accent.withValues(alpha: dark ? 0.14 : 0.10)
+                    : const Color(0x00000000)),
+            borderRadius: BorderRadius.circular(8.5),
           ),
           alignment: Alignment.center,
           child: Icon(widget.icon, size: 15, color: color),
@@ -446,15 +408,116 @@ class _WinControlBtnState extends State<_WinControlBtn> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
           width: 34,
           height: 28,
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(7.5),
           ),
           alignment: Alignment.center,
           child: Icon(widget.icon, size: widget.iconSize, color: fg),
+        ),
+      ),
+    );
+  }
+}
+
+class _TitlebarAccountCapsule extends StatefulWidget {
+  const _TitlebarAccountCapsule({
+    required this.active,
+    required this.avatarUrl,
+    required this.nickname,
+    required this.onTap,
+  });
+
+  final bool active;
+  final String avatarUrl;
+  final String nickname;
+  final VoidCallback onTap;
+
+  @override
+  State<_TitlebarAccountCapsule> createState() => _TitlebarAccountCapsuleState();
+}
+
+class _TitlebarAccountCapsuleState extends State<_TitlebarAccountCapsule> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = ApplePalette.isDark(context);
+    final accent = ApplePalette.accent(context);
+    final bg = widget.active
+        ? accent.withValues(alpha: dark ? 0.24 : 0.16)
+        : (_hovered
+            ? (dark ? const Color(0x24FFFFFF) : const Color(0xE8FFFFFF))
+            : (dark ? const Color(0x18FFFFFF) : const Color(0xC2FFFFFF)));
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        key: const ValueKey('pc_account_capsule'),
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
+          height: 30,
+          padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: widget.active
+                  ? accent.withValues(alpha: 0.48)
+                  : (dark ? const Color(0x24FFFFFF) : const Color(0x88FFFFFF)),
+              width: 0.8,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.avatarUrl.isNotEmpty)
+                MeluneArtwork(
+                  url: widget.avatarUrl,
+                  size: 22,
+                  radius: 11,
+                  circular: true,
+                )
+              else
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    CupertinoIcons.person_fill,
+                    size: 12,
+                    color: accent,
+                  ),
+                ),
+              const SizedBox(width: 7),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 92),
+                child: Text(
+                  widget.nickname,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: ApplePalette.label(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

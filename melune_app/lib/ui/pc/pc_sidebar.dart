@@ -7,6 +7,7 @@ import 'package:melune_v3/services/sync/melune_connect_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/playlist_import_sheet.dart';
 import 'package:melune_v3/ui/widgets/melune_widgets.dart';
@@ -52,17 +53,11 @@ class PcSidebar extends StatelessWidget {
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
 
-    final reduced = app.glassPreset == GlassPreset.off;
-    final sidebarTint = reduced
-        ? (dark ? const Color(0xFF10131C) : const Color(0xFFF6F7FB))
-        : (dark ? const Color(0x4C080A10) : const Color(0x78FFFFFF));
-
     return AnimatedContainer(
       key: const ValueKey('pc_sidebar'),
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOutCubic,
-      width: collapsed ? 64 : 222,
-      color: sidebarTint,
+      duration: PcPrismMotion.panel,
+      curve: PcPrismMotion.easeApple,
+      width: collapsed ? 66 : 224,
       child: Column(
         children: [
           Expanded(
@@ -218,53 +213,90 @@ class PcSidebar extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  // 自建歌单 | 收藏歌单 segmented switch
+                  // 自建歌单 | 收藏歌单 sliding glass pill segmented switch
                   Container(
+                    height: 30,
                     padding: const EdgeInsets.all(2.5),
                     decoration: BoxDecoration(
-                      color: ApplePalette.subtleFill(context),
-                      borderRadius: BorderRadius.circular(9),
+                      color: dark
+                          ? const Color(0x16FFFFFF)
+                          : const Color(0x0E0B0D14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: dark
+                            ? const Color(0x14FFFFFF)
+                            : const Color(0x0D0B0D14),
+                        width: 0.6,
+                      ),
                     ),
-                    child: Row(
+                    child: Stack(
                       children: [
-                        for (final t in [
-                          (0, '${context.tr('pc.created', '自建')} (${createdPlaylists.length})'),
-                          (1, '${context.tr('pc.collected', '收藏')} (${collectedPlaylists.length})'),
-                        ])
-                          Expanded(
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: GestureDetector(
-                                onTap: () => pc.setPlaylistSidebarTab(t.$1),
-                                child: Container(
-                                  height: 24,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: pc.playlistSidebarTab == t.$1
-                                        ? (dark
-                                            ? const Color(0xFF222634)
-                                            : const Color(0xFFFFFFFF))
-                                        : const Color(0x00000000),
-                                    borderRadius: BorderRadius.circular(7),
+                        AnimatedAlign(
+                          alignment: pc.playlistSidebarTab == 0
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
+                          duration: PcPrismMotion.pill,
+                          curve: PcPrismMotion.easeApple,
+                          child: FractionallySizedBox(
+                            widthFactor: 0.5,
+                            heightFactor: 1.0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: dark
+                                    ? const Color(0x2EFFFFFF)
+                                    : const Color(0xF5FFFFFF),
+                                borderRadius: BorderRadius.circular(7.5),
+                                border: Border.all(
+                                  color: dark
+                                      ? const Color(0x22FFFFFF)
+                                      : const Color(0x120B0D14),
+                                  width: 0.6,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF000000)
+                                        .withValues(alpha: dark ? 0.22 : 0.07),
+                                    blurRadius: 7,
+                                    offset: const Offset(0, 2),
                                   ),
-                                  child: Text(
-                                    t.$2,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: pc.playlistSidebarTab == t.$1
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: pc.playlistSidebarTab == t.$1
-                                          ? ApplePalette.label(context)
-                                          : ApplePalette.secondaryLabel(context),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            for (final t in [
+                              (0, '${context.tr('pc.created', '自建')} (${createdPlaylists.length})'),
+                              (1, '${context.tr('pc.collected', '收藏')} (${collectedPlaylists.length})'),
+                            ])
+                              Expanded(
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => pc.setPlaylistSidebarTab(t.$1),
+                                    child: Center(
+                                      child: Text(
+                                        t.$2,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: pc.playlistSidebarTab == t.$1
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: pc.playlistSidebarTab == t.$1
+                                              ? ApplePalette.label(context)
+                                              : ApplePalette.secondaryLabel(context),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -471,12 +503,16 @@ class _SidebarSectionLabel extends StatelessWidget {
             ),
           ),
           if (onToggle != null)
-            Icon(
-              collapsed
-                  ? CupertinoIcons.chevron_right
-                  : CupertinoIcons.chevron_down,
-              size: 10.5,
-              color: ApplePalette.tertiaryLabel(context).withValues(alpha: 0.72),
+            AnimatedRotation(
+              turns: collapsed ? -0.25 : 0.0,
+              duration: PcPrismMotion.micro,
+              curve: PcPrismMotion.easeApple,
+              child: Icon(
+                CupertinoIcons.chevron_down,
+                size: 10.5,
+                color:
+                    ApplePalette.tertiaryLabel(context).withValues(alpha: 0.72),
+              ),
             ),
         ],
       ),
@@ -537,13 +573,21 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: Container(
-          height: 30,
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
+          height: 31,
           margin: const EdgeInsets.symmetric(vertical: 1),
           padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 9),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(8.5),
+            borderRadius: BorderRadius.circular(9.5),
+            border: Border.all(
+              color: widget.active
+                  ? accent.withValues(alpha: dark ? 0.32 : 0.24)
+                  : const Color(0x00000000),
+              width: 0.75,
+            ),
           ),
           alignment: widget.collapsed ? Alignment.center : Alignment.centerLeft,
           child: widget.collapsed
@@ -649,7 +693,9 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
         onSecondaryTapUp: widget.onSecondaryTap == null
             ? null
             : (d) => widget.onSecondaryTap!(d.globalPosition),
-        child: Container(
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
           height: 34,
           margin: const EdgeInsets.symmetric(vertical: 1),
           padding: const EdgeInsets.symmetric(horizontal: 7),
@@ -657,9 +703,15 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
             color: widget.active
                 ? accent.withValues(alpha: dark ? 0.18 : 0.12)
                 : (_hovered
-                    ? (dark ? const Color(0x12FFFFFF) : const Color(0x0B0B0D14))
+                    ? (dark ? const Color(0x14FFFFFF) : const Color(0x0D0B0D14))
                     : const Color(0x00000000)),
-            borderRadius: BorderRadius.circular(8.5),
+            borderRadius: BorderRadius.circular(9.5),
+            border: Border.all(
+              color: widget.active
+                  ? accent.withValues(alpha: dark ? 0.28 : 0.20)
+                  : const Color(0x00000000),
+              width: 0.7,
+            ),
           ),
           child: Row(
             children: [

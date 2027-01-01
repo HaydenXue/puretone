@@ -81,9 +81,14 @@ class MainActivity : FlutterActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && isImmersiveFixedEdition) {
             applyEditionWindowChrome()
-            // Fixes Issues #140 & #151: keep android.R.id.content non-focusable so focus
-            // stays directly on FlutterView rather than being stolen by the container.
-            window.decorView.post { focusFlutterView() }
+            // Fixes Issues #140, #151 & #158: keep android.R.id.content non-focusable so focus
+            // stays directly on FlutterView and nudge Dart TV shell to reclaim initial focus.
+            window.decorView.post {
+                focusFlutterView()
+                if (BuildConfig.MELUNE_EDITION == "tv") {
+                    systemBridge?.emitTvFocusSignal("window_focus_gained")
+                }
+            }
         }
     }
 
@@ -91,22 +96,26 @@ class MainActivity : FlutterActivity() {
         if (BuildConfig.MELUNE_EDITION != "tv") {
             return super.dispatchKeyEvent(event)
         }
+        // Canonical key strings matching Dart `tv_shell.dart` `handleNativeTvKey` 1:1 (Fixes #158!)
         val mappedKey = when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
-            KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
-            KeyEvent.KEYCODE_DPAD_LEFT -> "ArrowLeft"
-            KeyEvent.KEYCODE_DPAD_RIGHT -> "ArrowRight"
+            KeyEvent.KEYCODE_DPAD_UP -> "up"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_A,
-            KeyEvent.KEYCODE_BUTTON_SELECT -> "Enter"
-            KeyEvent.KEYCODE_MENU -> "ContextMenu"
+            KeyEvent.KEYCODE_BUTTON_SELECT -> "select"
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_ESCAPE -> "back"
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_INFO -> "menu"
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY,
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> "MediaPlayPause"
-            KeyEvent.KEYCODE_MEDIA_NEXT -> "MediaTrackNext"
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaTrackPrevious"
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> "playPause"
+            KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "prev"
             else -> null
         }
         if (mappedKey != null) {
@@ -122,12 +131,34 @@ class MainActivity : FlutterActivity() {
                 fv.isFocusableInTouchMode = true
                 fv.requestFocus()
             }
-            val handled = super.dispatchKeyEvent(event)
-            if (!handled && event.action == KeyEvent.ACTION_DOWN) {
-                systemBridge?.emitTvKeyFallback(mappedKey, event.repeatCount > 0)
+            // Issue #158: On Android 9 Amlogic projectors (mt5862), KEYCODE_NUMPAD_ENTER (160)
+            // triggers an unwanted Activity exit if forwarded blindly to default handlers.
+            // Intercept it cleanly and route directly as canonical "select" to Dart.
+            if (event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    systemBridge?.emitTvKeyFallback(
+                        key = "select",
+                        isRepeat = event.repeatCount > 0,
+                        keyCode = event.keyCode,
+                        delayMs = 0L,
+                    )
+                }
                 return true
             }
-            return handled
+            val handled = super.dispatchKeyEvent(event)
+            // FlutterView.dispatchKeyEvent synchronously returns `true` while queuing keys
+            // asynchronously to Dart; on Android 8-9 OEM TVs, Flutter may silently drop them.
+            // Always schedule a 48ms mirrored fallback; Dart deduplicates it with zero double-moves
+            // whenever Flutter already handled the key or moved focus!
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                systemBridge?.emitTvKeyFallback(
+                    key = mappedKey,
+                    isRepeat = event.repeatCount > 0,
+                    keyCode = event.keyCode,
+                    delayMs = if (handled) 48L else 0L,
+                )
+            }
+            return true
         }
         return super.dispatchKeyEvent(event)
     }

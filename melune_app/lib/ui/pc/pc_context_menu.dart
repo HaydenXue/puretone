@@ -174,14 +174,17 @@ class PcContextMenuOverlay extends StatelessWidget {
           width: menuWidth,
           child: TweenAnimationBuilder<double>(
             tween: Tween<double>(begin: 0.0, end: 1.0),
-            duration: const Duration(milliseconds: 165),
-            curve: Curves.easeOutCubic,
+            duration: PcPrismMotion.popover,
+            curve: PcPrismMotion.springPop,
             builder: (_, t, menuBody) => Opacity(
               opacity: t.clamp(0.0, 1.0),
-              child: Transform.scale(
-                scale: 0.94 + 0.06 * t,
-                alignment: Alignment.topLeft,
-                child: menuBody,
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - t) * -6.0),
+                child: Transform.scale(
+                  scale: 0.94 + 0.06 * t,
+                  alignment: Alignment.topLeft,
+                  child: menuBody,
+                ),
               ),
             ),
             child: PcGlassSurface(

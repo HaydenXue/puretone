@@ -48,7 +48,10 @@ class PcPopoverLayer extends StatelessWidget {
               right: 16,
               top: 50,
               width: 304,
-              child: _GlassPopoverCard(child: _AccountPopoverBody(pc: pc)),
+              child: _GlassPopoverCard(
+                fromTop: true,
+                child: _AccountPopoverBody(pc: pc),
+              ),
             ),
           PcPopoverKind.searchSuggest => Positioned(
               top: 50,
@@ -58,6 +61,7 @@ class PcPopoverLayer extends StatelessWidget {
                 child: SizedBox(
                   width: 368,
                   child: _GlassPopoverCard(
+                    fromTop: true,
                     child: _SearchSuggestBody(
                       pc: pc,
                       suggestions: searchSuggestions,
@@ -98,28 +102,34 @@ class PcPopoverLayer extends StatelessWidget {
 }
 
 class _GlassPopoverCard extends StatelessWidget {
-  const _GlassPopoverCard({required this.child});
+  const _GlassPopoverCard({required this.child, this.fromTop = false});
   final Widget child;
+  final bool fromTop;
 
   @override
   Widget build(BuildContext context) {
     final dark = ApplePalette.isDark(context);
+    final anchorDy = fromTop ? -7.0 : 7.0;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 190),
-      curve: Curves.easeOutCubic,
+      duration: PcPrismMotion.popover,
+      curve: PcPrismMotion.springPop,
       builder: (_, t, body) => Opacity(
         opacity: t.clamp(0.0, 1.0),
-        child: Transform.scale(
-          scale: 0.95 + 0.05 * t,
-          child: body,
+        child: Transform.translate(
+          offset: Offset(0, (1.0 - t) * anchorDy),
+          child: Transform.scale(
+            scale: 0.95 + 0.05 * t,
+            alignment: fromTop ? Alignment.topCenter : Alignment.bottomCenter,
+            child: body,
+          ),
         ),
       ),
       child: PcGlassSurface(
         borderRadius: 20,
         blurSigma: 16,
         padding: const EdgeInsets.all(15),
-        backgroundColor: dark ? const Color(0xCC151822) : const Color(0xE2FFFFFF),
+        backgroundColor: dark ? const Color(0xCC151822) : const Color(0xE6FFFFFF),
         borderColor: dark ? const Color(0x32FFFFFF) : const Color(0x200B0D14),
         shadows: [
           BoxShadow(

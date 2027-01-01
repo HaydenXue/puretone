@@ -170,10 +170,22 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                               child: Stack(
                                                 alignment: Alignment.center,
                                                 children: [
-                                                  MeluneArtwork(
-                                                    url: app.activeDisplayCoverUrl,
-                                                    size: 50,
-                                                    radius: 12,
+                                                  AnimatedSwitcher(
+                                                    duration:
+                                                        PcPrismMotion.route,
+                                                    switchInCurve:
+                                                        PcPrismMotion.easeApple,
+                                                    child: KeyedSubtree(
+                                                      key: ValueKey(
+                                                        app.activeDisplayCoverUrl,
+                                                      ),
+                                                      child: MeluneArtwork(
+                                                        url: app
+                                                            .activeDisplayCoverUrl,
+                                                        size: 50,
+                                                        radius: 12,
+                                                      ),
+                                                    ),
                                                   ),
                                                   AnimatedOpacity(
                                                     opacity: (_coverHovered && song != null)
@@ -241,22 +253,51 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                   const SizedBox(width: 6),
                                                 ],
                                                 Flexible(
-                                                  child: Text(
-                                                    song?.title ??
-                                                        context.tr(
-                                                          'common.waitingPlay',
-                                                          '弥音 · 等待播放',
+                                                  child: AnimatedSwitcher(
+                                                    duration:
+                                                        PcPrismMotion.route,
+                                                    switchInCurve:
+                                                        PcPrismMotion.easeApple,
+                                                    transitionBuilder:
+                                                        (child, anim) =>
+                                                            FadeTransition(
+                                                      opacity: anim,
+                                                      child: SlideTransition(
+                                                        position: Tween<Offset>(
+                                                          begin: const Offset(
+                                                            0,
+                                                            0.18,
+                                                          ),
+                                                          end: Offset.zero,
+                                                        ).animate(anim),
+                                                        child: child,
+                                                      ),
+                                                    ),
+                                                    child: Align(
+                                                      key: ValueKey(
+                                                        song?.id ?? '_empty',
+                                                      ),
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      child: Text(
+                                                        song?.title ??
+                                                            context.tr(
+                                                              'common.waitingPlay',
+                                                              '弥音 · 等待播放',
+                                                            ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 13.5,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          letterSpacing: -0.15,
+                                                          color: ApplePalette
+                                                              .label(
+                                                            context,
+                                                          ),
                                                         ),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 13.5,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      letterSpacing: -0.15,
-                                                      color: ApplePalette.label(
-                                                        context,
                                                       ),
                                                     ),
                                                   ),
@@ -399,46 +440,10 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                               onTap: app.previousTrack,
                                             ),
                                             const SizedBox(width: 12),
-                                            MouseRegion(
-                                              cursor: SystemMouseCursors.click,
-                                              child: GestureDetector(
-                                                onTap: app.togglePlay,
-                                                child: AnimatedContainer(
-                                                  duration: const Duration(
-                                                    milliseconds: 160,
-                                                  ),
-                                                  width: 38,
-                                                  height: 38,
-                                                  decoration: BoxDecoration(
-                                                    color: accent,
-                                                    shape: BoxShape.circle,
-                                                    boxShadow: [
-                                                      BoxShadow(
-                                                        color: accent
-                                                            .withValues(
-                                                          alpha: 0.36,
-                                                        ),
-                                                        blurRadius: 14,
-                                                        offset:
-                                                            const Offset(0, 4),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: Icon(
-                                                    app.isPlaying
-                                                        ? CupertinoIcons
-                                                            .pause_fill
-                                                        : CupertinoIcons
-                                                            .play_fill,
-                                                    size: 17,
-                                                    color: ApplePalette
-                                                        .accentForeground(
-                                                      accent,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
+                                            _PcTactileOrbButton(
+                                              accent: accent,
+                                              playing: app.isPlaying,
+                                              onTap: app.togglePlay,
                                             ),
                                             const SizedBox(width: 12),
                                             _DockIconBtn(
@@ -690,7 +695,13 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                                     Alignment
                                                                         .centerLeft,
                                                                 children: [
-                                                                  Container(
+                                                                  AnimatedContainer(
+                                                                    duration:
+                                                                        PcPrismMotion
+                                                                            .press,
+                                                                    curve:
+                                                                        PcPrismMotion
+                                                                            .easeApple,
                                                                     height:
                                                                         trackH,
                                                                     decoration:
@@ -1109,6 +1120,7 @@ class _DockIconBtn extends StatefulWidget {
 
 class _DockIconBtnState extends State<_DockIconBtn> {
   bool _hovered = false;
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1120,37 +1132,126 @@ class _DockIconBtnState extends State<_DockIconBtn> {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 6),
-          decoration: BoxDecoration(
-            color: _hovered
-                ? (dark ? const Color(0x1CFFFFFF) : const Color(0x120B0D14))
-                : const Color(0x00000000),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Icon(widget.icon, size: widget.size, color: fg),
-              if (widget.dotColor != null)
-                Positioned(
-                  right: -2,
-                  top: -2,
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: widget.dotColor,
-                      shape: BoxShape.circle,
+        child: AnimatedScale(
+          scale: _pressed ? 0.90 : 1.0,
+          duration: PcPrismMotion.press,
+          curve: PcPrismMotion.easeApple,
+          child: AnimatedContainer(
+            duration: PcPrismMotion.micro,
+            curve: PcPrismMotion.easeApple,
+            padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 6),
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? (dark ? const Color(0x1EFFFFFF) : const Color(0x140B0D14))
+                  : const Color(0x00000000),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(widget.icon, size: widget.size, color: fg),
+                if (widget.dotColor != null)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: widget.dotColor,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PcTactileOrbButton extends StatefulWidget {
+  const _PcTactileOrbButton({
+    required this.accent,
+    required this.playing,
+    required this.onTap,
+  });
+
+  final Color accent;
+  final bool playing;
+  final VoidCallback onTap;
+
+  @override
+  State<_PcTactileOrbButton> createState() => _PcTactileOrbButtonState();
+}
+
+class _PcTactileOrbButtonState extends State<_PcTactileOrbButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = _pressed ? 0.91 : (_hovered ? 1.06 : 1.0);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: scale,
+          duration: PcPrismMotion.press,
+          curve: PcPrismMotion.easeApple,
+          child: AnimatedContainer(
+            duration: PcPrismMotion.micro,
+            curve: PcPrismMotion.easeApple,
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: widget.accent,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: widget.accent.withValues(alpha: _hovered ? 0.48 : 0.36),
+                  blurRadius: _hovered ? 18 : 14,
+                  offset: const Offset(0, 4),
                 ),
-            ],
+              ],
+            ),
+            alignment: Alignment.center,
+            child: AnimatedSwitcher(
+              duration: PcPrismMotion.press,
+              transitionBuilder: (child, anim) => ScaleTransition(
+                scale: Tween<double>(begin: 0.78, end: 1.0).animate(anim),
+                child: FadeTransition(opacity: anim, child: child),
+              ),
+              child: Icon(
+                widget.playing
+                    ? CupertinoIcons.pause_fill
+                    : CupertinoIcons.play_fill,
+                key: ValueKey(widget.playing),
+                size: 17,
+                color: ApplePalette.accentForeground(widget.accent),
+              ),
+            ),
           ),
         ),
       ),

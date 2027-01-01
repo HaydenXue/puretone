@@ -566,14 +566,17 @@ class MeluneNativeSystem {
 
   Stream<({double gx, double gy, double gz})>? _gravityBroadcast;
   Stream<Map<String, dynamic>>? _downloadsBroadcast;
-  Stream<({String key, bool repeat})>? _tvKeysBroadcast;
+  Stream<({String key, bool repeat, int keyCode, String type})>? _tvKeysBroadcast;
 
-  /// Native Android TV Activity `dispatchKeyEvent` fallback stream (Fixes #140 / #151).
-  Stream<({String key, bool repeat})> get tvKeyFallbackStream {
+  /// Native Android TV Activity `dispatchKeyEvent` fallback & focus-recovery stream
+  /// (Fixes Issues #140, #151 & #158 on Android 8–10 OEM TVs & projectors).
+  Stream<({String key, bool repeat, int keyCode, String type})>
+      get tvKeyFallbackStream {
     if (_tvKeysBroadcast != null) return _tvKeysBroadcast!;
     if (kIsWeb || !Platform.isAndroid) {
       _tvKeysBroadcast =
-          const Stream<({String key, bool repeat})>.empty().asBroadcastStream();
+          const Stream<({String key, bool repeat, int keyCode, String type})>.empty()
+              .asBroadcastStream();
       return _tvKeysBroadcast!;
     }
     try {
@@ -585,13 +588,16 @@ class MeluneNativeSystem {
             return (
               key: (map['key'] ?? '').toString(),
               repeat: map['repeat'] == true,
+              keyCode: (map['keyCode'] as num?)?.toInt() ?? 0,
+              type: (map['type'] ?? 'key').toString(),
             );
           })
           .where((e) => e.key.isNotEmpty)
           .asBroadcastStream();
     } catch (_) {
       _tvKeysBroadcast =
-          const Stream<({String key, bool repeat})>.empty().asBroadcastStream();
+          const Stream<({String key, bool repeat, int keyCode, String type})>.empty()
+              .asBroadcastStream();
     }
     return _tvKeysBroadcast!;
   }

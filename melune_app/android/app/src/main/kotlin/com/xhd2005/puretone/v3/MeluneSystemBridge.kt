@@ -192,9 +192,41 @@ class MeluneSystemBridge(
         })
     }
 
-    fun emitTvKeyFallback(key: String, isRepeat: Boolean = false): Boolean {
+    fun emitTvKeyFallback(
+        key: String,
+        isRepeat: Boolean = false,
+        keyCode: Int = 0,
+        delayMs: Long = 0L,
+    ): Boolean {
         if (tvKeySink == null) return false
-        val payload = mapOf("key" to key, "repeat" to isRepeat)
+        val payload = mapOf(
+            "type" to "key",
+            "key" to key,
+            "repeat" to isRepeat,
+            "keyCode" to keyCode,
+        )
+        val dispatch = Runnable {
+            try {
+                tvKeySink?.success(payload)
+            } catch (_: Exception) {
+            }
+        }
+        if (delayMs > 0L) {
+            mainHandler.postDelayed(dispatch, delayMs)
+        } else {
+            mainHandler.post(dispatch)
+        }
+        return true
+    }
+
+    fun emitTvFocusSignal(reason: String = "window_focus_gained"): Boolean {
+        if (tvKeySink == null) return false
+        val payload = mapOf(
+            "type" to "focus",
+            "key" to reason,
+            "repeat" to false,
+            "keyCode" to 0,
+        )
         mainHandler.post {
             try {
                 tvKeySink?.success(payload)

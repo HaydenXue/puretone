@@ -127,18 +127,12 @@ class _PcRightInspectorState extends State<PcRightInspector> {
     _syncTrackFeeds(app);
 
     final tabIndex = widget.pc.inspectorTab.index;
-    final reduced = app.glassPreset == GlassPreset.off;
     final ambientOn =
         app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
-    final paneTint = reduced
-        ? (dark ? const Color(0xFF10131C) : const Color(0xFFF6F7FB))
-        : (dark ? const Color(0x52080A10) : const Color(0x82FFFFFF));
 
-    return Container(
+    return SizedBox(
       key: const ValueKey('pc_right_inspector'),
       width: 320,
-      decoration: BoxDecoration(color: paneTint),
-      clipBehavior: Clip.antiAlias,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -183,8 +177,8 @@ class _PcRightInspectorState extends State<PcRightInspector> {
                                 -1.0 + (tabIndex * 2.0 / 3.0),
                                 0,
                               ),
-                              duration: const Duration(milliseconds: 150),
-                              curve: Curves.easeOutCubic,
+                              duration: PcPrismMotion.pill,
+                              curve: PcPrismMotion.easeApple,
                               child: FractionallySizedBox(
                                 widthFactor: 0.25,
                                 heightFactor: 1.0,

@@ -4,12 +4,14 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:melune_v3/models/music_models.dart';
+import 'package:melune_v3/config/compliance_clauses.dart';
 import 'package:melune_v3/services/desktop/desktop_window_bridge.dart';
 import 'package:melune_v3/services/native/native_bridges.dart';
 import 'package:melune_v3/services/update/ota_update_service.dart';
 import 'package:melune_v3/state/melune_app_state.dart';
 import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_state.dart';
 import 'package:melune_v3/ui/sheets/audio_effect_sheet.dart';
 import 'package:melune_v3/ui/sheets/lyric_workshop_sheet.dart';
@@ -954,14 +956,35 @@ class _PcSettingsViewState extends State<PcSettingsView> {
                 decoration: BoxDecoration(
                   color: ApplePalette.subtleFill(context),
                   borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '弥音 · MELUNE 由 Hayden Xue 基于 GNU GPL-3.0 协议永久免费开源，纯端侧直连运行，不架设任何音频中转或资源托管服务器，绝不收集任何账号凭证或隐私日志。所有音频、歌词与封面版权均归属原音乐平台及著作权人，请支持正版音乐服务；严禁任何倒卖、收费分发与商业引流行为。',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.6,
-                    color: ApplePalette.secondaryLabel(context),
+                  border: Border.all(
+                    color: AppleSurfaceTokens.softBorder(context),
+                    width: 0.75,
                   ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < kMeluneComplianceClauses.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 11),
+                      Text(
+                        kMeluneComplianceClauses[i].title,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: ApplePalette.label(context),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        kMeluneComplianceClauses[i].body,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.55,
+                          color: ApplePalette.secondaryLabel(context),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -1003,7 +1026,9 @@ class _SettingsCategoryBtnState extends State<_SettingsCategoryBtn> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
           height: 36,
           margin: const EdgeInsets.symmetric(vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 11),
@@ -1011,9 +1036,15 @@ class _SettingsCategoryBtnState extends State<_SettingsCategoryBtn> {
             color: widget.active
                 ? accent.withValues(alpha: dark ? 0.22 : 0.14)
                 : (_hovered
-                    ? (dark ? const Color(0x12FFFFFF) : const Color(0x0B0B0D14))
+                    ? (dark ? const Color(0x14FFFFFF) : const Color(0x0D0B0D14))
                     : const Color(0x00000000)),
             borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: widget.active
+                  ? accent.withValues(alpha: dark ? 0.32 : 0.24)
+                  : const Color(0x00000000),
+              width: 0.75,
+            ),
           ),
           child: Row(
             children: [
@@ -1090,11 +1121,11 @@ class _SettingCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: dark ? const Color(0x10FFFFFF) : const Color(0xA6FFFFFF),
+        color: dark ? const Color(0x12FFFFFF) : const Color(0xBAFFFFFF),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: ApplePalette.hairline(context),
-          width: 0.75,
+          color: dark ? const Color(0x1DFFFFFF) : const Color(0x180B0D14),
+          width: 0.8,
         ),
       ),
       child: Column(

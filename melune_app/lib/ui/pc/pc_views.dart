@@ -9,6 +9,7 @@ import 'package:melune_v3/ui/apple/apple_glass_kit.dart';
 import 'package:melune_v3/ui/apple/apple_icons.dart';
 import 'package:melune_v3/ui/pc/pc_connect_view.dart';
 import 'package:melune_v3/ui/pc/pc_plugins_view.dart';
+import 'package:melune_v3/ui/pc/pc_prism_theme.dart';
 import 'package:melune_v3/ui/pc/pc_replay_view.dart';
 import 'package:melune_v3/ui/pc/pc_settings_view.dart';
 import 'package:melune_v3/ui/pc/pc_song_table.dart';
@@ -1894,175 +1895,181 @@ class _PcHeroPosterCardState extends State<_PcHeroPosterCard> {
               ),
             ),
 
-            // Full-Bleed Editorial Cover Poster with Bottom Frosted Glass Bar
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              height: 176,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: _hovered
-                      ? accent.withValues(alpha: 0.55)
-                      : (dark
-                          ? const Color(0x28FFFFFF)
-                          : const Color(0x1C0B0D14)),
-                  width: 0.9,
+            // Full-Bleed Editorial Cover Poster with Bottom Frosted Glass Bar & Subtle Hover Lift
+            AnimatedScale(
+              scale: _hovered ? 1.012 : 1.0,
+              duration: PcPrismMotion.micro,
+              curve: PcPrismMotion.easeApple,
+              child: AnimatedContainer(
+                duration: PcPrismMotion.route,
+                curve: PcPrismMotion.easeApple,
+                height: 176,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: _hovered
+                        ? accent.withValues(alpha: 0.58)
+                        : (dark
+                            ? const Color(0x28FFFFFF)
+                            : const Color(0x220B0D14)),
+                    width: 0.9,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF000000).withValues(
+                        alpha: dark
+                            ? (_hovered ? 0.48 : 0.30)
+                            : (_hovered ? 0.16 : 0.08),
+                      ),
+                      blurRadius: _hovered ? 28 : 18,
+                      offset: Offset(0, _hovered ? 12 : 8),
+                    ),
+                  ],
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF000000).withValues(
-                      alpha: dark
-                          ? (_hovered ? 0.46 : 0.30)
-                          : (_hovered ? 0.16 : 0.08),
-                    ),
-                    blurRadius: _hovered ? 28 : 18,
-                    offset: Offset(0, _hovered ? 12 : 8),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Refined Moonlit Sapphire Editorial Base + luminous aura
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [widget.gradA, widget.gradB],
-                      ),
-                    ),
-                  ),
-                  if (!hasCover)
-                    Positioned(
-                      right: -18,
-                      top: -22,
-                      child: IgnorePointer(
-                        child: Container(
-                          width: 148,
-                          height: 148,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: RadialGradient(
-                              colors: [
-                                accent.withValues(alpha: 0.34),
-                                accent.withValues(alpha: 0.0),
-                              ],
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            CupertinoIcons.music_note_2,
-                            size: 56,
-                            color: Color(0x28FFFFFF),
-                          ),
-                        ),
-                      ),
-                    ),
-                  // Full-Bleed Artwork with Subtle Hover Zoom
-                  if (hasCover)
-                    AnimatedScale(
-                      scale: _hovered ? 1.04 : 1.0,
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeOutCubic,
-                      child: MeluneArtwork(
-                        url: widget.coverUrl,
-                        size: 460,
-                        radius: 0,
-                      ),
-                    ),
-                  // Editorial Atmospheric Scrim
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: [0.0, 0.42, 1.0],
-                        colors: [
-                          Color(0x14080C18),
-                          Color(0x38080C18),
-                          Color(0xCC080C18),
-                        ],
-                      ),
-                    ),
-                  ),
-                  // Bottom Translucent Editorial Caption & Frosted Play Orb
-                  Positioned(
-                    left: 14,
-                    right: 14,
-                    bottom: 14,
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Refined Moonlit Sapphire Editorial Base + luminous aura
+                    DecoratedBox(
                       decoration: BoxDecoration(
-                        color: const Color(0x66101524),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: const Color(0x30FFFFFF),
-                          width: 0.75,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [widget.gradA, widget.gradB],
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFFFFFFFF),
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  widget.subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xCCFFFFFF),
-                                  ),
-                                ),
-                              ],
+                    ),
+                    if (!hasCover)
+                      Positioned(
+                        right: -18,
+                        top: -22,
+                        child: IgnorePointer(
+                          child: Container(
+                            width: 148,
+                            height: 148,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: RadialGradient(
+                                colors: [
+                                  accent.withValues(alpha: 0.34),
+                                  accent.withValues(alpha: 0.0),
+                                ],
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              CupertinoIcons.music_note_2,
+                              size: 56,
+                              color: Color(0x28FFFFFF),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: GestureDetector(
-                              onTap: widget.onPlay,
-                              child: AnimatedScale(
-                                scale: _hovered ? 1.08 : 1.0,
-                                duration: const Duration(milliseconds: 160),
-                                child: Container(
-                                  width: 36,
-                                  height: 36,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xEFFFFFFF),
-                                    shape: BoxShape.circle,
+                        ),
+                      ),
+                    // Full-Bleed Artwork with Subtle Hover Zoom
+                    if (hasCover)
+                      AnimatedScale(
+                        scale: _hovered ? 1.045 : 1.0,
+                        duration: PcPrismMotion.stage,
+                        curve: PcPrismMotion.easeApple,
+                        child: MeluneArtwork(
+                          url: widget.coverUrl,
+                          size: 460,
+                          radius: 0,
+                        ),
+                      ),
+                    // Editorial Atmospheric Scrim
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0.0, 0.42, 1.0],
+                          colors: [
+                            Color(0x14080C18),
+                            Color(0x38080C18),
+                            Color(0xCC080C18),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // Bottom Translucent Editorial Caption & Frosted Play Orb
+                    Positioned(
+                      left: 14,
+                      right: 14,
+                      bottom: 14,
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0x6E101524),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0x34FFFFFF),
+                            width: 0.75,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    widget.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFFFFFFFF),
+                                    ),
                                   ),
-                                  alignment: Alignment.center,
-                                  child: const Icon(
-                                    CupertinoIcons.play_fill,
-                                    size: 15,
-                                    color: Color(0xFF0E1220),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    widget.subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xCCFFFFFF),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: widget.onPlay,
+                                child: AnimatedScale(
+                                  scale: _hovered ? 1.08 : 1.0,
+                                  duration: PcPrismMotion.micro,
+                                  curve: PcPrismMotion.easeApple,
+                                  child: Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xF2FFFFFF),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: const Icon(
+                                      CupertinoIcons.play_fill,
+                                      size: 15,
+                                      color: Color(0xFF0E1220),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -2103,59 +2110,78 @@ class _PcBentoCardState extends State<_PcBentoCard> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: _hovered
-                ? (dark ? const Color(0x1CFFFFFF) : const Color(0x100B0D14))
-                : ApplePalette.subtleFill(context),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: ApplePalette.hairline(context),
-              width: 0.7,
+        child: AnimatedScale(
+          scale: _hovered ? 1.016 : 1.0,
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
+          child: AnimatedContainer(
+            duration: PcPrismMotion.micro,
+            curve: PcPrismMotion.easeApple,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? (dark ? const Color(0x1EFFFFFF) : const Color(0xECFFFFFF))
+                  : (dark ? const Color(0x11FFFFFF) : const Color(0xB8FFFFFF)),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: _hovered
+                    ? widget.tint.withValues(alpha: dark ? 0.42 : 0.34)
+                    : (dark ? const Color(0x1AFFFFFF) : const Color(0x160B0D14)),
+                width: 0.8,
+              ),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: const Color(0xFF000000)
+                            .withValues(alpha: dark ? 0.24 : 0.08),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ]
+                  : null,
             ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: widget.tint.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(11),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: widget.tint.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(widget.icon, size: 18, color: widget.tint),
                 ),
-                alignment: Alignment.center,
-                child: Icon(widget.icon, size: 18, color: widget.tint),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: ApplePalette.label(context),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: ApplePalette.label(context),
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      widget.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: ApplePalette.secondaryLabel(context),
+                      const SizedBox(height: 2),
+                      Text(
+                        widget.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: ApplePalette.secondaryLabel(context),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -2229,13 +2255,21 @@ class _PcCompactSongTileState extends State<_PcCompactSongTile> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: PcPrismMotion.micro,
+          curve: PcPrismMotion.easeApple,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: _hovered
-                ? (dark ? const Color(0x16FFFFFF) : const Color(0x0D0B0D14))
-                : ApplePalette.subtleFill(context),
+                ? (dark ? const Color(0x1AFFFFFF) : const Color(0xE8FFFFFF))
+                : (dark ? const Color(0x0EFFFFFF) : const Color(0xA6FFFFFF)),
             borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: _hovered
+                  ? (dark ? const Color(0x28FFFFFF) : const Color(0x1E0B0D14))
+                  : (dark ? const Color(0x12FFFFFF) : const Color(0x100B0D14)),
+              width: 0.75,
+            ),
           ),
           child: Row(
             children: [
@@ -2269,12 +2303,20 @@ class _PcCompactSongTileState extends State<_PcCompactSongTile> {
                   ],
                 ),
               ),
-              if (_hovered)
-                Icon(
-                  CupertinoIcons.play_fill,
-                  size: 16,
-                  color: ApplePalette.accent(context),
+              AnimatedOpacity(
+                opacity: _hovered ? 1.0 : 0.0,
+                duration: PcPrismMotion.micro,
+                child: AnimatedScale(
+                  scale: _hovered ? 1.0 : 0.82,
+                  duration: PcPrismMotion.micro,
+                  curve: PcPrismMotion.easeApple,
+                  child: Icon(
+                    CupertinoIcons.play_fill,
+                    size: 16,
+                    color: ApplePalette.accent(context),
+                  ),
                 ),
+              ),
             ],
           ),
         ),
@@ -2320,16 +2362,92 @@ class _PcSquareCardState extends State<_PcSquareCard> {
             AspectRatio(
               aspectRatio: 1,
               child: LayoutBuilder(
-                builder: (_, box) => AnimatedScale(
-                  scale: _hovered ? 1.025 : 1.0,
-                  duration: const Duration(milliseconds: 160),
-                  child: MeluneArtwork(
-                    url: widget.coverUrl,
-                    size: box.maxWidth,
-                    radius: 14,
-                    circular: widget.circular,
-                  ),
-                ),
+                builder: (_, box) {
+                  final dark = ApplePalette.isDark(context);
+                  return AnimatedScale(
+                    scale: _hovered ? 1.028 : 1.0,
+                    duration: PcPrismMotion.micro,
+                    curve: PcPrismMotion.easeApple,
+                    child: AnimatedContainer(
+                      duration: PcPrismMotion.micro,
+                      curve: PcPrismMotion.easeApple,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          widget.circular ? box.maxWidth / 2 : 14,
+                        ),
+                        border: Border.all(
+                          color: _hovered
+                              ? (dark
+                                  ? const Color(0x42FFFFFF)
+                                  : const Color(0x320B0D14))
+                              : (dark
+                                  ? const Color(0x1EFFFFFF)
+                                  : const Color(0x140B0D14)),
+                          width: 0.85,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF000000).withValues(
+                              alpha: dark
+                                  ? (_hovered ? 0.42 : 0.22)
+                                  : (_hovered ? 0.16 : 0.08),
+                            ),
+                            blurRadius: _hovered ? 22 : 12,
+                            offset: Offset(0, _hovered ? 10 : 5),
+                          ),
+                        ],
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          MeluneArtwork(
+                            url: widget.coverUrl,
+                            size: box.maxWidth,
+                            radius: 14,
+                            circular: widget.circular,
+                          ),
+                          if (!widget.circular)
+                            Positioned(
+                              right: 10,
+                              bottom: 10,
+                              child: IgnorePointer(
+                                child: AnimatedOpacity(
+                                  opacity: _hovered ? 1.0 : 0.0,
+                                  duration: PcPrismMotion.micro,
+                                  child: AnimatedScale(
+                                    scale: _hovered ? 1.0 : 0.82,
+                                    duration: PcPrismMotion.micro,
+                                    curve: PcPrismMotion.springPop,
+                                    child: Container(
+                                      width: 34,
+                                      height: 34,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xEBFFFFFF),
+                                        shape: BoxShape.circle,
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x44000000),
+                                            blurRadius: 12,
+                                            offset: Offset(0, 4),
+                                          ),
+                                        ],
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: const Icon(
+                                        CupertinoIcons.play_fill,
+                                        size: 14,
+                                        color: Color(0xFF0E1220),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
             const SizedBox(height: 7),

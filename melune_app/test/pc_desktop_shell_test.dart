@@ -406,9 +406,10 @@ void main() {
     await tester.pump();
     expect(pc.currentKind, PcRouteKind.daily);
 
-    // Right inspector 4 persistent tabs
+    // Right inspector 4 persistent tabs (slides open over 245ms Apple panel animation)
     pc.selectInspectorTab(PcInspectorTab.queue);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
     expect(find.textContaining('共 6 首待播'), findsOneWidget);
 
     // Full-canvas native macOS left-nav Settings view
