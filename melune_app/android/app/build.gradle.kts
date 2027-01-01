@@ -35,7 +35,7 @@ android {
         applicationId = "com.xhd2005.puretone"
         minSdk = 24
         targetSdk = 35
-        versionCode = 313
+        versionCode = 314
         versionName = "3.0.0-beta.9"
 
         // Strictly align packaged native ABIs with Flutter's compiled target-platform(s)
