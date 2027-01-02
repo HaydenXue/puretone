@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>melune lx sandbox</title>
+</head>
+<body>
+<script>
+  // 鸿蒙侧灌进来的 shim 与音源脚本都跑在这个页面里。
+  // 这里只留最小骨架，真正的实现由 Dart 通过 runJavaScriptExt 注入。
+  window.__meluneLxSandbox = { ready: true, bootedAt: Date.now() };
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+
+{
+  "apiType": 'stageMode',
+  "buildOption": {
+    // 10 段均衡 / 脉冲卷积内核走 NDK（ArkTS 拿不到 PCM）：
+    // 模拟器 x86_64、真机 arm64-v8a，两个 ABI 都编，否则模拟器装不上、没法验收
+    "externalNativeOptions": {
+      "path": "./src/main/cpp/CMakeLists.txt",
+      "arguments": "",
+      "cppFlags": "",
+      "abiFilters": ["arm64-v8a", "x86_64"]
+    }
+  },
+  "targets": [
+    {
+      "name": "default",
+      "runtimeOS": "HarmonyOS"
+    },
+    {
+      "name": "ohosTest",
+    }
+  ]
+}

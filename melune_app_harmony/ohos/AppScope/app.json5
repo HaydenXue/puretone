@@ -1,0 +1,23 @@
+{
+  "app": {
+    "bundleName": "com.melune.player",
+    "vendor": "melune",
+    "versionCode": 3000209,
+    "versionName": "3.0.0-beta10",
+    "icon": "$media:layered_image",
+    "label": "$string:app_name"
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
