@@ -3617,8 +3617,9 @@ class KugouApi {
         }
       }
 
-      // Strategy 1: KuGou v1/search (EXACT match with v2.9.1 search_lyric.js: man=no + notSign=true!)
-      for (final manFlag in ['no', 'yes']) {
+      // Strategy 1: KuGou v1/search — query `man=yes` FIRST to receive the full
+      // official human-translated KRC candidate list (Fixes #159!), falling back to `man=no`.
+      for (final manFlag in ['yes', 'no']) {
         final v1Res = await _request(
           baseUrl: 'https://lyrics.kugou.com',
           path: '/v1/search',
@@ -3680,9 +3681,20 @@ class KugouApi {
         return bScore.compareTo(aScore);
       });
 
+      ParsedLyrics? bestKrc;
       ParsedLyrics? fallbackLrc;
+      var extraCompatScanned = 0;
 
       for (final raw in candidates.take(5)) {
+        final candDur = _toInt(raw['duration']) ?? 0;
+        final durationCompatible =
+            durMs <= 0 || candDur <= 0 || (candDur - durMs).abs() <= 6000;
+        if (bestKrc != null) {
+          if (!durationCompatible) continue;
+          if (extraCompatScanned >= 4) break;
+          extraCompatScanned++;
+        }
+
         final id = (raw['id'] ?? '').toString();
         final accessKey = (raw['accesskey'] ?? '').toString();
         // Match v2.9.1 lyric.js: signed Android /download returns real `krc1` word-by-word KRC!
@@ -3693,6 +3705,8 @@ class KugouApi {
           (fmt: 'lrc', client: 'android', signed: true),
           (fmt: 'lrc', client: 'pc', signed: false),
         ];
+
+        ParsedLyrics? candParsed;
         for (final att in attempts) {
           final dlRes = await _request(
             baseUrl: 'https://lyrics.kugou.com',
@@ -3725,16 +3739,227 @@ class KugouApi {
             sourceLabel: att.fmt == 'krc' ? '酷狗逐字 KRC' : '酷狗原版 LRC',
           );
           if (parsed.lines.isEmpty) continue;
-          if (parsed.isWordByWord) return parsed;
-          fallbackLrc ??= parsed;
-          if (att.fmt == 'lrc') break;
+          candParsed = parsed;
+          if (parsed.isWordByWord || att.fmt == 'lrc') break;
+        }
+
+        if (candParsed == null) continue;
+
+        if (candParsed.isWordByWord) {
+          if (candParsed.hasTranslation) {
+            var winner = candParsed;
+            if (bestKrc != null &&
+                !winner.hasRomanization &&
+                bestKrc.hasRomanization) {
+              winner = KrcParser.mergeSecondaryFieldFuzzy(
+                winner,
+                bestKrc,
+                mergeTranslation: false,
+                mergeRomanization: true,
+              );
+            }
+            return winner;
+          }
+          if (bestKrc == null) {
+            bestKrc = candParsed;
+            if (!KrcParser.looksForeignLanguageLyrics(bestKrc)) {
+              return bestKrc;
+            }
+          } else if (!bestKrc.hasRomanization && candParsed.hasRomanization) {
+            bestKrc = KrcParser.mergeSecondaryFieldFuzzy(
+              bestKrc,
+              candParsed,
+              mergeTranslation: false,
+              mergeRomanization: true,
+            );
+          }
+        } else {
+          if (bestKrc != null && candParsed.hasTranslation) {
+            final merged = KrcParser.mergeSecondaryFieldFuzzy(
+              bestKrc,
+              candParsed,
+              mergeTranslation: true,
+              mergeRomanization:
+                  !bestKrc.hasRomanization && candParsed.hasRomanization,
+            );
+            if (merged.hasTranslation) return merged;
+          }
+          if (fallbackLrc == null ||
+              (!fallbackLrc.hasTranslation && candParsed.hasTranslation)) {
+            fallbackLrc = candParsed;
+          }
         }
       }
-      if (fallbackLrc != null && fallbackLrc.lines.isNotEmpty) {
-        return fallbackLrc;
+
+      ParsedLyrics? result = bestKrc ?? fallbackLrc;
+      if (result != null && result.lines.isNotEmpty) {
+        if (!result.hasTranslation &&
+            KrcParser.looksForeignLanguageLyrics(result)) {
+          final neDonor = await _fetchNeteaseTranslationLyrics(song);
+          if (neDonor != null && neDonor.lines.isNotEmpty) {
+            result = KrcParser.mergeSecondaryFieldFuzzy(
+              result,
+              neDonor,
+              mergeTranslation: true,
+              mergeRomanization:
+                  !result.hasRomanization && neDonor.hasRomanization,
+              toleranceMs: 450,
+            );
+          }
+        }
+        return result;
       }
     } catch (_) {}
     return ParsedLyrics.empty;
+  }
+
+  /// Silent NetEase Cloud Music Chinese translation donor for foreign/Cantonese tracks
+  /// when KuGou KRC candidates lack translation (Fixes #159 while keeping KRC words 100%).
+  Future<ParsedLyrics?> _fetchNeteaseTranslationLyrics(Song song) async {
+    try {
+      final cleanTitle = stripAudioExtension(song.title)
+          .replaceAll(RegExp(r'\s*[\(（\[【][^\)）\]】]*[\)）\]】]'), '')
+          .trim();
+      final cleanArtist = stripAudioExtension(song.artist).trim();
+      final query = [
+        if (cleanTitle.isNotEmpty) cleanTitle else stripAudioExtension(song.title).trim(),
+        if (cleanArtist.isNotEmpty) cleanArtist,
+      ].join(' ').trim();
+      if (query.isEmpty) return null;
+
+      Future<Map<String, dynamic>?> fetchJson(Uri uri) async {
+        final req = await _http.getUrl(uri).timeout(const Duration(seconds: 5));
+        req.headers.set(
+          'User-Agent',
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        );
+        req.headers.set('Referer', 'https://music.163.com/');
+        final resp = await req.close().timeout(const Duration(seconds: 5));
+        if (resp.statusCode != 200) return null;
+        final bytes = await resp
+            .fold<List<int>>(<int>[], (acc, c) => acc..addAll(c))
+            .timeout(const Duration(seconds: 5));
+        final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
+        return decoded is Map<String, dynamic> ? decoded : null;
+      }
+
+      final searchUri = Uri.https('music.163.com', '/api/search/get/web', {
+        's': query,
+        'type': '1',
+        'offset': '0',
+        'limit': '5',
+      });
+      final searchJson = await fetchJson(searchUri);
+      final rawSongs = (searchJson?['result'] is Map)
+          ? (searchJson!['result'] as Map)['songs']
+          : null;
+      if (rawSongs is! List || rawSongs.isEmpty) return null;
+
+      final targetDurMs = song.durationSec * 1000;
+      Map? bestSong;
+      var bestDelta = 1 << 30;
+      for (final item in rawSongs) {
+        if (item is! Map) continue;
+        final sid = _toInt(item['id']) ?? 0;
+        if (sid <= 0) continue;
+        final sDur = _toInt(item['duration']) ?? 0;
+        if (targetDurMs <= 0 || sDur <= 0) {
+          bestSong ??= item;
+          continue;
+        }
+        final delta = (sDur - targetDurMs).abs();
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          bestSong = item;
+        }
+      }
+      if (bestSong == null) return null;
+      if (targetDurMs > 0 && bestDelta < (1 << 30) && bestDelta > 15000) {
+        return null;
+      }
+
+      final songId = _toInt(bestSong['id']) ?? 0;
+      if (songId <= 0) return null;
+
+      final lyricUri = Uri.https('music.163.com', '/api/song/lyric/new', {
+        'id': '$songId',
+        'cp': 'false',
+        'tv': '0',
+        'lv': '0',
+        'rv': '0',
+        'kv': '0',
+        'yv': '0',
+        'ytv': '0',
+        'yrv': '0',
+      });
+      final lyricJson = await fetchJson(lyricUri);
+      if (lyricJson == null) return null;
+
+      String pickLyricField(String key) {
+        final node = lyricJson[key];
+        if (node is Map) {
+          return (node['lyric'] ?? '').toString().trim();
+        }
+        return '';
+      }
+
+      final rawTrans = pickLyricField('tlyric').isNotEmpty
+          ? pickLyricField('tlyric')
+          : pickLyricField('ytlrc');
+      final rawRoma = pickLyricField('romalrc').isNotEmpty
+          ? pickLyricField('romalrc')
+          : pickLyricField('yromalrc');
+      if (rawTrans.isEmpty && rawRoma.isEmpty) return null;
+
+      final donorLines = <LyricLine>[];
+      var hasTrans = false;
+      var hasRoma = false;
+
+      if (rawTrans.isNotEmpty) {
+        final parsedTrans = KrcParser.parseAuto(rawTrans, sourceLabel: '网易云译文');
+        for (final line in parsedTrans.lines) {
+          final text = line.text.trim();
+          if (text.isEmpty || text == '//') continue;
+          hasTrans = true;
+          donorLines.add(
+            LyricLine(
+              startMs: line.startMs,
+              endMs: line.endMs,
+              text: '',
+              translation: text,
+            ),
+          );
+        }
+      }
+
+      if (rawRoma.isNotEmpty) {
+        final parsedRoma = KrcParser.parseAuto(rawRoma, sourceLabel: '网易云音译');
+        for (final line in parsedRoma.lines) {
+          final text = line.text.trim();
+          if (text.isEmpty || text == '//') continue;
+          hasRoma = true;
+          donorLines.add(
+            LyricLine(
+              startMs: line.startMs,
+              endMs: line.endMs,
+              text: '',
+              romanization: text,
+            ),
+          );
+        }
+      }
+
+      if (donorLines.isEmpty) return null;
+      return ParsedLyrics(
+        lines: donorLines,
+        isWordByWord: false,
+        hasTranslation: hasTrans,
+        hasRomanization: hasRoma,
+        sourceLabel: '网易云译文',
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// KuGou Comment Floor Replies (`POST /mcomment/v1/hot_replylist`) — 二级楼中楼评论展开!

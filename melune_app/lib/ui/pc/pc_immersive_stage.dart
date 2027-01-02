@@ -71,6 +71,7 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
   Timer? _idleTimer;
   bool _scrubbing = false;
   double _scrubRatio = 0;
+  int _lyricsLocateTrigger = 0;
 
   // Scoped clock notifier (ZERO top-level setState per frame -> locked 60/120fps on Windows!)
   late final Ticker _ticker;
@@ -109,6 +110,9 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
   @override
   void didUpdateWidget(covariant PcImmersiveStage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive) {
+      _lyricsLocateTrigger++;
+    }
     _syncTickerState(MeluneAppScope.maybeOf(context));
   }
 
@@ -361,7 +365,13 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                                 child: GestureDetector(
                                   onTap: () {
                                     _bumpHud();
-                                    setState(() => _mode = m);
+                                    setState(() {
+                                      _mode = m;
+                                      if (m == PcImmersiveMode.studio ||
+                                          m == PcImmersiveMode.lyricsCenter) {
+                                        _lyricsLocateTrigger++;
+                                      }
+                                    });
                                   },
                                   child: AnimatedContainer(
                                     duration: const Duration(milliseconds: 180),
@@ -747,7 +757,7 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
               horizontalPadding: 20,
               bottomPadding: 56,
               fontSizeOverride: 27.0,
-              disableBlur: widget.isTransitioning,
+              locateTrigger: _lyricsLocateTrigger,
             ),
           ),
         ],
@@ -811,7 +821,7 @@ class _PcImmersiveStageState extends State<PcImmersiveStage>
                   bottomPadding: 56,
                   fontSizeOverride: 30.0,
                   forceCenterAlign: true,
-                  disableBlur: widget.isTransitioning,
+                  locateTrigger: _lyricsLocateTrigger,
                 ),
               ),
             ),

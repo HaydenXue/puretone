@@ -172,37 +172,23 @@ class PcContextMenuOverlay extends StatelessWidget {
           left: left,
           top: top,
           width: menuWidth,
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0.0, end: 1.0),
-            duration: PcPrismMotion.popover,
-            curve: PcPrismMotion.springPop,
-            builder: (_, t, menuBody) => Opacity(
-              opacity: t.clamp(0.0, 1.0),
-              child: Transform.translate(
-                offset: Offset(0, (1.0 - t) * -6.0),
-                child: Transform.scale(
-                  scale: 0.94 + 0.06 * t,
-                  alignment: Alignment.topLeft,
-                  child: menuBody,
-                ),
-              ),
-            ),
+          child: _FastMenuReveal(
             child: PcGlassSurface(
               borderRadius: 16,
-              blurSigma: 14,
+              blurSigma: 0,
               padding: const EdgeInsets.symmetric(vertical: 6),
               backgroundColor: dark
-                  ? const Color(0xD2151822)
-                  : const Color(0xE8FFFFFF),
+                  ? const Color(0xF0151822)
+                  : const Color(0xF4FFFFFF),
               borderColor: dark
                   ? const Color(0x32FFFFFF)
                   : const Color(0x20000000),
               shadows: [
                 BoxShadow(
                   color: const Color(0xFF000000)
-                      .withValues(alpha: dark ? 0.48 : 0.16),
-                  blurRadius: 30,
-                  offset: const Offset(0, 14),
+                      .withValues(alpha: dark ? 0.42 : 0.14),
+                  blurRadius: 18,
+                  offset: const Offset(0, 10),
                 ),
               ],
               child: Column(
@@ -333,6 +319,48 @@ class _PcContextRowState extends State<_PcContextRow> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FastMenuReveal extends StatefulWidget {
+  const _FastMenuReveal({required this.child});
+  final Widget child;
+
+  @override
+  State<_FastMenuReveal> createState() => _FastMenuRevealState();
+}
+
+class _FastMenuRevealState extends State<_FastMenuReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: PcPrismMotion.popover,
+  )..forward();
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _ctrl,
+    curve: PcPrismMotion.springPop,
+  );
+  late final Animation<double> _scale = Tween<double>(
+    begin: 0.95,
+    end: 1.0,
+  ).animate(_curve);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _curve,
+      child: ScaleTransition(
+        scale: _scale,
+        alignment: Alignment.topLeft,
+        child: widget.child,
       ),
     );
   }

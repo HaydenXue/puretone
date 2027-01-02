@@ -79,6 +79,8 @@ class _NowPlayingStageState extends State<NowPlayingStage>
   Timer? _landscapeHudTimer;
   bool _lyricsImmersive = false;
   Timer? _lyricsHudTimer;
+  bool _immersiveStatusHidden = false;
+  int _lyricsLocateTrigger = 0;
   bool _lastIsPlaying = false;
   bool _scrubbing = false;
   double _scrubRatio = 0;
@@ -177,6 +179,15 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     MeluneNativeSystem.instance.setKeepScreenOn(keep);
   }
 
+  void _syncLandscapeImmersiveBars(bool wantHidden) {
+    if (_immersiveStatusHidden == wantHidden) return;
+    _immersiveStatusHidden = wantHidden;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(MeluneNativeSystem.instance.setImmersiveSystemBars(wantHidden));
+    });
+  }
+
   @override
   void dispose() {
     _gravitySub?.cancel();
@@ -186,6 +197,10 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     _modeMorphCtrl.dispose();
     _playScaleCtrl.dispose();
     MeluneNativeSystem.instance.setKeepScreenOn(false);
+    if (_immersiveStatusHidden) {
+      _immersiveStatusHidden = false;
+      unawaited(MeluneNativeSystem.instance.setImmersiveSystemBars(false));
+    }
     if (_orientationOverriddenByStage) {
       unawaited(MeluneNativeSystem.instance.setScreenOrientation(_savedUserOrientationLock));
     }
@@ -217,6 +232,9 @@ class _NowPlayingStageState extends State<NowPlayingStage>
       _mode = nextMode;
       if (nextMode != _StageMode.cover) {
         _lastSecondaryMode = nextMode;
+      }
+      if (nextMode == _StageMode.lyrics) {
+        _lyricsLocateTrigger++;
       }
       _lyricsImmersive = false;
     });
@@ -305,6 +323,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     final hasClimax = climax != null && durMs > 0;
     final size = MediaQuery.sizeOf(context);
     final isLandscape = size.width > size.height && size.width >= 560;
+    _syncLandscapeImmersiveBars(isLandscape && size.shortestSide < 560);
 
     final dragProgress = (_dragOffsetY / 380.0).clamp(0.0, 1.0);
     final cornerRadius = 36.0 * dragProgress;
@@ -619,7 +638,12 @@ class _NowPlayingStageState extends State<NowPlayingStage>
             fontSize: 11.5,
             onArtwork: true,
             active: _landscapeRightQueue,
-            onTap: () => setState(() => _landscapeRightQueue = !_landscapeRightQueue),
+            onTap: () => setState(() {
+              _landscapeRightQueue = !_landscapeRightQueue;
+              if (!_landscapeRightQueue) {
+                _lyricsLocateTrigger++;
+              }
+            }),
           ),
         ],
       ],
@@ -650,9 +674,9 @@ class _NowPlayingStageState extends State<NowPlayingStage>
             onExit: () => app.setLandscapeStageStyle('split'),
           ),
           Positioned(
-            left: math.max(14.0, pad.left),
-            right: math.max(14.0, pad.right),
-            top: math.max(8.0, pad.top + 6),
+            left: math.max(16.0, pad.left),
+            right: math.max(16.0, pad.right),
+            top: 10.0,
             child: AnimatedOpacity(
               opacity: topBarVisible ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 260),
@@ -668,12 +692,16 @@ class _NowPlayingStageState extends State<NowPlayingStage>
     }
 
     return SafeArea(
+      top: false,
+      bottom: false,
+      left: true,
+      right: true,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           math.max(14.0, pad.left),
-          6,
+          10,
           math.max(14.0, pad.right),
-          6,
+          8,
         ),
         child: Column(
           children: [
@@ -852,6 +880,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
                                   onSeekMs: (ms) => app.seekTo(ms),
                                   bottomPadding: 40,
                                   horizontalPadding: 14,
+                                  locateTrigger: _lyricsLocateTrigger,
                                 ),
                         ),
                       ],
@@ -1755,6 +1784,7 @@ class _NowPlayingStageState extends State<NowPlayingStage>
             },
             onUserScrollDirection: _onLyricsScrollDirection,
             bottomPadding: bottomPadding,
+            locateTrigger: _lyricsLocateTrigger,
             onTapBlank: () {
               final nextHidden = !_lyricsImmersive;
               setState(() => _lyricsImmersive = nextHidden);

@@ -36,6 +36,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.xhd2005.puretone.v3.audio.AudioMatchRecorder
 import com.xhd2005.puretone.v3.auth.EchoWebAuthActivity
 import com.xhd2005.puretone.v3.media.AudioTagMetadata
@@ -741,6 +743,28 @@ class MeluneSystemBridge(
                         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                result.success(true)
+            }
+
+            "setImmersiveSystemBars" -> {
+                val hidden = call.argument<Boolean>("hidden") ?: false
+                if (BuildConfig.MELUNE_EDITION != "tv" && BuildConfig.MELUNE_EDITION != "car") {
+                    mainHandler.post {
+                        runCatching {
+                            val controller = WindowInsetsControllerCompat(
+                                activity.window,
+                                activity.window.decorView,
+                            )
+                            if (hidden) {
+                                controller.systemBarsBehavior =
+                                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                                controller.hide(WindowInsetsCompat.Type.statusBars())
+                            } else {
+                                controller.show(WindowInsetsCompat.Type.statusBars())
+                            }
+                        }
                     }
                 }
                 result.success(true)

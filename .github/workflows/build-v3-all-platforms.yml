@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version label (e.g. v3.0.0-beta.9)'
+        description: 'Release version label (e.g. v3.0.0-beta.10)'
         required: false
-        default: 'v3.0.0-beta.9'
+        default: 'v3.0.0-beta.10'
       build_android:
         description: 'Build Android APKs in CI'
         type: boolean
@@ -28,7 +28,7 @@ concurrency:
 env:
   FLUTTER_VERSION: '3.50.4'
   APP_DIR: melune_app
-  DEFAULT_VERSION: 'v3.0.0-beta.9'
+  DEFAULT_VERSION: 'v3.0.0-beta.10'
 
 jobs:
   verify:

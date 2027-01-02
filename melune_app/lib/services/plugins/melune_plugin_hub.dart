@@ -329,6 +329,11 @@ class MelunePluginHub extends ChangeNotifier {
 
   int panelRefreshTick = 0;
 
+  void bumpPanelRefresh() {
+    panelRefreshTick++;
+    notifyListeners();
+  }
+
   /// Android runs headless V8 (`MelunePluginJsEngine.kt`); Windows runs native embedded
   /// QuickJS-ng (`plugin_js_engine.cpp`) on the exact same `melune-ext/v1` channel contract!
   bool get isSandboxAvailable => !kIsWeb && (Platform.isAndroid || Platform.isWindows);

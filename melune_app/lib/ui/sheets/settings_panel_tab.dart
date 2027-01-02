@@ -65,7 +65,7 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
     (
       id: 'appearance',
       label: '外观',
-      keywords: '外观 深色 浅色 跟随系统 主题 强调色 静谧蓝 苹果红 极简黑白 动态 降低透明度 液态玻璃 省电 3D 重力 视差 触感 震动',
+      keywords: '外观 深色 浅色 跟随系统 主题 强调色 静谧蓝 苹果红 极简黑白 动态 降低透明度 液态玻璃 省电 3D 重力 视差 触感 震动 主页 快捷入口 扩展 横向 双列 网格 恢复 隐藏',
     ),
     (
       id: 'audio',
@@ -687,6 +687,77 @@ class _SettingsPanelTabState extends State<SettingsPanelTab> {
           subtitle: '降低全屏着色器与多层歌词景深模糊开销，老旧机型更丝滑',
           value: app.lowEndGpuGuard,
           onChanged: app.setLowEndGpuGuard,
+        ),
+        const AppleHairline(indent: 14),
+
+        // Home Quick Hub & Extensions Layout & Restore (Issue #160)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '主页快捷入口与扩展',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: ApplePalette.label(context),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          app.hiddenHomeShortcuts.isNotEmpty
+                              ? '${app.homeShortcutsLayout == 'grid' ? '双列网格' : '横向滑动'} · 已隐藏 ${app.hiddenHomeShortcuts.length} 项'
+                              : '${app.homeShortcutsLayout == 'grid' ? '双列网格' : '横向滑动'} · 全部显示',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.35,
+                            color: ApplePalette.secondaryLabel(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  AppleGlassPillButton(
+                    key: const ValueKey('settings_home_shortcuts_layout_btn'),
+                    label: '横向 / 双列',
+                    height: 30,
+                    horizontalPadding: 11,
+                    fontSize: 12,
+                    onTap: () => app.setHomeShortcutsLayout(
+                      app.homeShortcutsLayout == 'grid' ? 'horizontal' : 'grid',
+                    ),
+                  ),
+                ],
+              ),
+              if (app.hiddenHomeShortcuts.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: AppleGlassPillButton(
+                    key: const ValueKey('settings_home_shortcuts_restore_btn'),
+                    icon: CupertinoIcons.arrow_counterclockwise,
+                    label: '一键恢复全部',
+                    height: 30,
+                    horizontalPadding: 12,
+                    fontSize: 12,
+                    accentFill: true,
+                    onTap: () {
+                      app.resetHomeShortcuts();
+                      app.showToast('已恢复主页快捷入口与扩展');
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
         if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
           const AppleHairline(indent: 14),

@@ -2700,7 +2700,7 @@ class _PluginPanelRendererBodyState extends State<_PluginPanelRendererBody>
             crossAxisCount: cols,
             mainAxisSpacing: 8,
             crossAxisSpacing: 8,
-            childAspectRatio: cols == 3 ? 1.65 : 2.35,
+            mainAxisExtent: 68,
           ),
           itemBuilder: (ctx, i) {
             final it = items[i];

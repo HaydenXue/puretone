@@ -84,6 +84,7 @@ class _PcTitlebarState extends State<PcTitlebar> {
     final accent = ApplePalette.accent(context);
     final bridge = DesktopWindowBridge.instance;
     final hasQuery = widget.searchController.text.trim().isNotEmpty;
+    final narrowWin = MediaQuery.sizeOf(context).width < 960;
 
     return SizedBox(
       key: const ValueKey('pc_titlebar'),
@@ -148,141 +149,148 @@ class _PcTitlebarState extends State<PcTitlebar> {
                 onTap: widget.pc.goForward,
               ),
 
+              const SizedBox(width: 10),
               const Spacer(),
 
-              // CENTER: 368px Apple Music macOS Tahoe Floating Glass Search Pill
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 368, minWidth: 200),
-                child: SizedBox(
-                  height: 32,
-                  child: AnimatedContainer(
-                    duration: PcPrismMotion.micro,
-                    curve: PcPrismMotion.easeApple,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: widget.searchFocusNode.hasFocus
-                          ? (dark ? const Color(0x26FFFFFF) : const Color(0xEEFFFFFF))
-                          : (dark ? const Color(0x18FFFFFF) : const Color(0xBEFFFFFF)),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
+              // CENTER: Responsive Floating Glass Search Pill (shrinks cleanly down to 140px on narrow windows)
+              Flexible(
+                flex: 3,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 368, minWidth: 136),
+                  child: SizedBox(
+                    height: 32,
+                    child: AnimatedContainer(
+                      duration: PcPrismMotion.micro,
+                      curve: PcPrismMotion.easeApple,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
                         color: widget.searchFocusNode.hasFocus
-                            ? accent.withValues(alpha: 0.72)
-                            : (dark ? const Color(0x24FFFFFF) : const Color(0x88FFFFFF)),
-                        width: widget.searchFocusNode.hasFocus ? 1.1 : 0.85,
-                      ),
-                      boxShadow: widget.searchFocusNode.hasFocus
-                          ? [
-                              BoxShadow(
-                                color: accent.withValues(alpha: dark ? 0.24 : 0.14),
-                                blurRadius: 14,
-                                spreadRadius: -2,
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          CupertinoIcons.search,
-                          size: 14,
-                          color: ApplePalette.tertiaryLabel(context),
+                            ? (dark ? const Color(0x26FFFFFF) : const Color(0xEEFFFFFF))
+                            : (dark ? const Color(0x18FFFFFF) : const Color(0xBEFFFFFF)),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: widget.searchFocusNode.hasFocus
+                              ? accent.withValues(alpha: 0.72)
+                              : (dark ? const Color(0x24FFFFFF) : const Color(0x88FFFFFF)),
+                          width: widget.searchFocusNode.hasFocus ? 1.1 : 0.85,
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Stack(
-                            alignment: Alignment.centerLeft,
-                            children: [
-                              if (!hasQuery)
-                                IgnorePointer(
-                                  child: Text(
-                                    context.tr(
-                                      'pc.searchPlaceholder',
-                                      '搜索歌曲、歌手、专辑或歌单… (Ctrl+F)',
+                        boxShadow: widget.searchFocusNode.hasFocus
+                            ? [
+                                BoxShadow(
+                                  color: accent.withValues(alpha: dark ? 0.24 : 0.14),
+                                  blurRadius: 14,
+                                  spreadRadius: -2,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            CupertinoIcons.search,
+                            size: 14,
+                            color: ApplePalette.tertiaryLabel(context),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Stack(
+                              alignment: Alignment.centerLeft,
+                              children: [
+                                if (!hasQuery)
+                                  IgnorePointer(
+                                    child: Text(
+                                      narrowWin
+                                          ? context.tr('pc.searchShort', '搜索音乐…')
+                                          : context.tr(
+                                              'pc.searchPlaceholder',
+                                              '搜索歌曲、歌手、专辑或歌单… (Ctrl+F)',
+                                            ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: ApplePalette.tertiaryLabel(context),
+                                      ),
                                     ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                EditableText(
+                                  controller: widget.searchController,
+                                  focusNode: widget.searchFocusNode,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: ApplePalette.label(context),
+                                  ),
+                                  cursorColor: accent,
+                                  backgroundCursorColor: const Color(0x00000000),
+                                  onSubmitted: (q) {
+                                    final clean = q.trim();
+                                    if (clean.isEmpty) return;
+                                    widget.searchFocusNode.unfocus();
+                                    app.recordSearchHistory(clean);
+                                    widget.pc.openSearch(clean);
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (hasQuery)
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                onTap: () {
+                                  widget.searchController.clear();
+                                  widget.onSuggestionsChanged(const []);
+                                },
+                                child: Icon(
+                                  CupertinoIcons.xmark_circle_fill,
+                                  size: 14,
+                                  color: ApplePalette.tertiaryLabel(context),
+                                ),
+                              ),
+                            )
+                          else if (!narrowWin)
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: GestureDetector(
+                                key: const ValueKey('pc_titlebar_spotlight_btn'),
+                                onTap: widget.pc.toggleCommandPalette,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: dark
+                                        ? const Color(0x1CFFFFFF)
+                                        : const Color(0x120B0D14),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: dark
+                                          ? const Color(0x1EFFFFFF)
+                                          : const Color(0x120B0D14),
+                                      width: 0.6,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'Ctrl K',
                                     style: TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
                                       color: ApplePalette.tertiaryLabel(context),
                                     ),
                                   ),
                                 ),
-                              EditableText(
-                                controller: widget.searchController,
-                                focusNode: widget.searchFocusNode,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: ApplePalette.label(context),
-                                ),
-                                cursorColor: accent,
-                                backgroundCursorColor: const Color(0x00000000),
-                                onSubmitted: (q) {
-                                  final clean = q.trim();
-                                  if (clean.isEmpty) return;
-                                  widget.searchFocusNode.unfocus();
-                                  app.recordSearchHistory(clean);
-                                  widget.pc.openSearch(clean);
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (hasQuery)
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: GestureDetector(
-                              onTap: () {
-                                widget.searchController.clear();
-                                widget.onSuggestionsChanged(const []);
-                              },
-                              child: Icon(
-                                CupertinoIcons.xmark_circle_fill,
-                                size: 14,
-                                color: ApplePalette.tertiaryLabel(context),
                               ),
                             ),
-                          )
-                        else
-                          MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: GestureDetector(
-                              key: const ValueKey('pc_titlebar_spotlight_btn'),
-                              onTap: widget.pc.toggleCommandPalette,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: dark
-                                      ? const Color(0x1CFFFFFF)
-                                      : const Color(0x120B0D14),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: dark
-                                        ? const Color(0x1EFFFFFF)
-                                        : const Color(0x120B0D14),
-                                    width: 0.6,
-                                  ),
-                                ),
-                                child: Text(
-                                  'Ctrl K',
-                                  style: TextStyle(
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: ApplePalette.tertiaryLabel(context),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
 
               const Spacer(),
+              const SizedBox(width: 8),
 
               // RIGHT: Inspector Toggle + MiniMode + Theme Toggle + Account Glass Capsule + Win32 Window Controls
               _TitlebarIconButton(
@@ -309,12 +317,16 @@ class _PcTitlebarState extends State<PcTitlebar> {
               ),
               const SizedBox(width: 6),
 
-              // Liquid Glass Account Capsule
-              _TitlebarAccountCapsule(
-                active: widget.pc.activePopover == PcPopoverKind.account,
-                avatarUrl: app.account?.avatarUrl ?? '',
-                nickname: app.isLoggedIn ? app.account!.nickname : '登录酷狗',
-                onTap: () => widget.pc.togglePopover(PcPopoverKind.account),
+              // Liquid Glass Account Capsule (isolated to overlayRevision for 0ms clicks!)
+              ValueListenableBuilder<int>(
+                valueListenable: widget.pc.overlayRevision,
+                builder: (_, _, _) => _TitlebarAccountCapsule(
+                  active: widget.pc.activePopover == PcPopoverKind.account,
+                  avatarUrl: app.account?.avatarUrl ?? '',
+                  nickname: app.isLoggedIn ? app.account!.nickname : '登录酷狗',
+                  compact: narrowWin,
+                  onTap: () => widget.pc.togglePopover(PcPopoverKind.account),
+                ),
               ),
 
               const SizedBox(width: 10),
@@ -474,12 +486,14 @@ class _TitlebarAccountCapsule extends StatefulWidget {
     required this.avatarUrl,
     required this.nickname,
     required this.onTap,
+    this.compact = false,
   });
 
   final bool active;
   final String avatarUrl;
   final String nickname;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   State<_TitlebarAccountCapsule> createState() => _TitlebarAccountCapsuleState();
@@ -509,7 +523,7 @@ class _TitlebarAccountCapsuleState extends State<_TitlebarAccountCapsule> {
           duration: PcPrismMotion.micro,
           curve: PcPrismMotion.easeApple,
           height: 30,
-          padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
+          padding: EdgeInsets.fromLTRB(4, 0, widget.compact ? 4 : 10, 0),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(999),
@@ -545,20 +559,22 @@ class _TitlebarAccountCapsuleState extends State<_TitlebarAccountCapsule> {
                     color: accent,
                   ),
                 ),
-              const SizedBox(width: 7),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 92),
-                child: Text(
-                  widget.nickname,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: ApplePalette.label(context),
+              if (!widget.compact) ...[
+                const SizedBox(width: 7),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 92),
+                  child: Text(
+                    widget.nickname,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: ApplePalette.label(context),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

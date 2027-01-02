@@ -181,8 +181,15 @@ abstract final class KrcParser {
   }
 
   static ParsedLyrics parseLrcText(String lrcText, {String sourceLabel = '标准 LRC'}) {
-    final entries = <({int startMs, int? explicitEndMs, String text, List<LyricWord>? words})>[];
+    final entries = <({
+      int startMs,
+      int? explicitEndMs,
+      String text,
+      List<LyricWord>? words,
+      int seq,
+    })>[];
     var anyWordTiming = false;
+    var seq = 0;
 
     for (final raw in lrcText.split(RegExp(r'\r?\n'))) {
       final line = raw.trim();
@@ -238,23 +245,74 @@ abstract final class KrcParser {
           explicitEndMs: trailingEndMs,
           text: fullText,
           words: words.isNotEmpty ? words : null,
+          seq: seq++,
         ));
       } else {
         // Standard LRC (supports compressed repeated chorus timestamps at line start: `[00:10.00][01:20.00]Chorus`)
         final text = body.trim();
         if (text.isEmpty) continue;
         for (final ts in leadTimestamps) {
-          entries.add((startMs: ts, explicitEndMs: null, text: text, words: null));
+          entries.add((
+            startMs: ts,
+            explicitEndMs: null,
+            text: text,
+            words: null,
+            seq: seq++,
+          ));
         }
       }
     }
 
-    entries.sort((a, b) => a.startMs.compareTo(b.startMs));
+    // Preserve source order for identical timestamps so original stays first and translation second!
+    entries.sort((a, b) {
+      final cmp = a.startMs.compareTo(b.startMs);
+      return cmp != 0 ? cmp : a.seq.compareTo(b.seq);
+    });
+
+    // Group consecutive lines with identical timestamps (or within <= 30ms) as text + translation.
+    final grouped = <({
+      int startMs,
+      int? explicitEndMs,
+      String text,
+      String? translation,
+      List<LyricWord>? words,
+    })>[];
+    var anyTranslation = false;
+
+    for (final cur in entries) {
+      if (grouped.isNotEmpty) {
+        final prev = grouped.last;
+        if ((cur.startMs - prev.startMs).abs() <= 30) {
+          if (cur.text == prev.text || cur.text == '//') {
+            continue;
+          }
+          if (prev.translation == null) {
+            grouped[grouped.length - 1] = (
+              startMs: prev.startMs,
+              explicitEndMs: prev.explicitEndMs ?? cur.explicitEndMs,
+              text: prev.text,
+              translation: cur.text,
+              words: prev.words,
+            );
+            anyTranslation = true;
+            continue;
+          }
+        }
+      }
+      grouped.add((
+        startMs: cur.startMs,
+        explicitEndMs: cur.explicitEndMs,
+        text: cur.text,
+        translation: null,
+        words: cur.words,
+      ));
+    }
+
     final lines = <LyricLine>[];
-    for (var i = 0; i < entries.length; i++) {
-      final cur = entries[i];
+    for (var i = 0; i < grouped.length; i++) {
+      final cur = grouped[i];
       final start = cur.startMs;
-      final nextStart = i + 1 < entries.length ? entries[i + 1].startMs : start + 4500;
+      final nextStart = i + 1 < grouped.length ? grouped[i + 1].startMs : start + 4500;
       final computedEnd = cur.explicitEndMs != null && cur.explicitEndMs! > start + 120
           ? cur.explicitEndMs!
           : (nextStart > start + 200 ? nextStart : start + 3500);
@@ -263,6 +321,7 @@ abstract final class KrcParser {
           startMs: start,
           endMs: computedEnd,
           text: cur.text,
+          translation: cur.translation,
           words: cur.words,
         ),
       );
@@ -270,7 +329,149 @@ abstract final class KrcParser {
     return ParsedLyrics(
       lines: lines,
       isWordByWord: anyWordTiming,
+      hasTranslation: anyTranslation,
       sourceLabel: anyWordTiming ? '逐字 ELRC' : sourceLabel,
+    );
+  }
+
+  static final RegExp _kanaRe = RegExp(r'[\u3040-\u309F\u30A0-\u30FF]');
+  static final RegExp _hangulRe = RegExp(r'[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]');
+  static final RegExp _latinRe = RegExp(r'[A-Za-z\u00C0-\u024F]');
+  static final RegExp _cjkRe = RegExp(r'[\u4E00-\u9FFF]');
+
+  /// Heuristic matching v2.9.1 `krcParser.ts`: detects Japanese/Korean/English/Cantonese-romanized
+  /// tracks that should look for Chinese translation candidates or NetEase translation fallback.
+  static bool looksForeignLanguageLyrics(ParsedLyrics parsed) {
+    if (parsed.lines.isEmpty) return false;
+    if (parsed.hasRomanization) return true;
+
+    var kana = 0;
+    var hangul = 0;
+    var latin = 0;
+    var cjk = 0;
+
+    for (final line in parsed.lines) {
+      final t = line.text;
+      if (t.isEmpty) continue;
+      kana += _kanaRe.allMatches(t).length;
+      hangul += _hangulRe.allMatches(t).length;
+      if (kana >= 2 || hangul >= 2) return true;
+      latin += _latinRe.allMatches(t).length;
+      cjk += _cjkRe.allMatches(t).length;
+    }
+
+    return latin >= 8 && cjk * 4 <= latin;
+  }
+
+  /// Merges missing `translation` and/or `romanization` from [donor] onto [target]
+  /// by closest `startMs` within [toleranceMs], preserving 100% of [target]'s KRC `words`.
+  static ParsedLyrics mergeSecondaryFieldFuzzy(
+    ParsedLyrics target,
+    ParsedLyrics donor, {
+    required bool mergeTranslation,
+    required bool mergeRomanization,
+    int toleranceMs = 450,
+  }) {
+    if (target.lines.isEmpty ||
+        donor.lines.isEmpty ||
+        (!mergeTranslation && !mergeRomanization)) {
+      return target;
+    }
+
+    final transDonors = <({int startMs, String value})>[];
+    final romaDonors = <({int startMs, String value})>[];
+    for (final d in donor.lines) {
+      if (mergeTranslation) {
+        final tv = d.translation?.trim() ?? '';
+        if (tv.isNotEmpty && tv != '//') {
+          transDonors.add((startMs: d.startMs, value: tv));
+        }
+      }
+      if (mergeRomanization) {
+        final rv = d.romanization?.trim() ?? '';
+        if (rv.isNotEmpty && rv != '//') {
+          romaDonors.add((startMs: d.startMs, value: rv));
+        }
+      }
+    }
+
+    if (transDonors.isEmpty && romaDonors.isEmpty) return target;
+
+    final usedTrans = <int>{};
+    final usedRoma = <int>{};
+
+    String? pickClosest(
+      List<({int startMs, String value})> pool,
+      Set<int> used,
+      int targetMs,
+      String targetText,
+    ) {
+      var bestIdx = -1;
+      var bestDiff = toleranceMs + 1;
+      for (var i = 0; i < pool.length; i++) {
+        if (used.contains(i)) continue;
+        final diff = (pool[i].startMs - targetMs).abs();
+        if (diff <= toleranceMs && diff < bestDiff) {
+          if (pool[i].value == targetText) continue;
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx < 0) return null;
+      used.add(bestIdx);
+      return pool[bestIdx].value;
+    }
+
+    var changed = false;
+    var hasTrans = false;
+    var hasRoma = false;
+    final mergedLines = <LyricLine>[];
+
+    for (final line in target.lines) {
+      var trans = line.translation;
+      var roma = line.romanization;
+
+      if (mergeTranslation &&
+          (trans == null || trans.trim().isEmpty) &&
+          transDonors.isNotEmpty) {
+        final matched = pickClosest(transDonors, usedTrans, line.startMs, line.text);
+        if (matched != null) {
+          trans = matched;
+          changed = true;
+        }
+      }
+      if (mergeRomanization &&
+          (roma == null || roma.trim().isEmpty) &&
+          romaDonors.isNotEmpty) {
+        final matched = pickClosest(romaDonors, usedRoma, line.startMs, line.text);
+        if (matched != null) {
+          roma = matched;
+          changed = true;
+        }
+      }
+
+      if (trans != null && trans.trim().isNotEmpty) hasTrans = true;
+      if (roma != null && roma.trim().isNotEmpty) hasRoma = true;
+
+      mergedLines.add(
+        LyricLine(
+          startMs: line.startMs,
+          endMs: line.endMs,
+          text: line.text,
+          translation: trans,
+          romanization: roma,
+          words: line.words,
+        ),
+      );
+    }
+
+    if (!changed) return target;
+    return ParsedLyrics(
+      lines: mergedLines,
+      isWordByWord: target.isWordByWord,
+      hasTranslation: hasTrans || target.hasTranslation,
+      hasRomanization: hasRoma || target.hasRomanization,
+      sourceLabel: target.sourceLabel,
     );
   }
 

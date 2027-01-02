@@ -18,8 +18,8 @@ import 'package:prism_ui/prism_ui.dart';
 /// Pure Apple Music iOS 26 / 27 `主页` (Home Magazine Editorial):
 /// - Zero-hairline feathered top header + Real User Avatar Orb
 /// - Top horizontal source-workspace pill bar when active workspace plugins exist
-/// - `为你精选` large rounded editorial posters (`每日推荐` / `私人漫游` / `关注歌手新歌雷达`)
-/// - Pinned Plugin Glass Capsules placed IMMEDIATELY BELOW the first row of editorial cards
+/// - Compact 196dp editorial posters (`每日推荐` / `私人漫游` / `关注歌手新歌雷达`)
+/// - Customizable Quick Hub & Extensions (horizontal rail or 2-column grid, full-hide capable)
 /// - `最近播放` -> `本地多源歌单` (when non-empty) -> `我的歌单` -> `关注歌手新作` / `新歌速递`
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -305,6 +305,13 @@ class _HomePageState extends State<HomePage> {
           p,
     ];
     final pinnedPlugins = app.pluginHub.pinnedPlugins;
+    final shortcutEntries = _HomeQuickHubGrid.buildAllEntries(
+      context,
+      app,
+      pinnedPlugins,
+    );
+    final allShortcutsHidden = shortcutEntries.isNotEmpty &&
+        shortcutEntries.every((e) => app.hiddenHomeShortcuts.contains(e.id));
     final localPlaylists = app.localCustomPlaylists;
     final feedSongs =
         app.followNewSongs.isNotEmpty ? app.followNewSongs : app.newSongs;
@@ -376,6 +383,23 @@ class _HomePageState extends State<HomePage> {
                                     ),
                                   ),
                                 ],
+                                if (allShortcutsHidden) ...[
+                                  const Spacer(),
+                                  AppleGlassCircleButton(
+                                    key: const ValueKey(
+                                      'home_restore_shortcuts_btn',
+                                    ),
+                                    icon: CupertinoIcons.slider_horizontal_3,
+                                    size: 30,
+                                    iconSize: 14,
+                                    onTap: () =>
+                                        _HomeQuickHubGrid.openCustomizeSheet(
+                                      context,
+                                      app,
+                                      shortcutEntries,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ],
@@ -384,7 +408,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ],
 
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
                   // Compact Guest Welcome Banner (ONLY after persisted auth hydration completes — Fixes #139!)
                   if (app.authHydrated && !app.isLoggedIn) ...[
@@ -440,14 +464,12 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 18),
                   ],
 
-                  // Section 1: Apple Music Editorial Top Picks
-                  const _AppleSectionHeader(title: '为你精选'),
-                  const SizedBox(height: 12),
+                  // Section 1: Compact 196dp Apple Music Editorial Top Picks (Issue #160)
                   SizedBox(
-                    height: 252,
+                    height: 196,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -477,7 +499,7 @@ class _HomePageState extends State<HomePage> {
                             }
                           },
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 12),
                         _AppleTopPickPoster(
                           kicker: 'MELUNE RADIO',
                           title: '私人漫游',
@@ -490,7 +512,7 @@ class _HomePageState extends State<HomePage> {
                           ),
                           onPlay: () => app.playPersonalFm(mode: 'normal'),
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 12),
                         _AppleTopPickPoster(
                           kicker: app.followNewSongs.isNotEmpty
                               ? '关注歌手雷达'
@@ -537,13 +559,13 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
 
-                  // Large Dual-Column Customizable Quick Hub & Extensions Grid (Issue #149!)
+                  // Customizable Quick Hub & Extensions (Horizontal / Grid + Full-Hide — Issues #149, #160)
                   _HomeQuickHubGrid(
                     app: app,
-                    pinnedPlugins: pinnedPlugins,
+                    allEntries: shortcutEntries,
                   ),
 
-                  const SizedBox(height: 26),
+                  const SizedBox(height: 22),
 
                   // Section 2: Recently Played Heavy Rotation
                   if (app.recentPlays.isNotEmpty) ...[
@@ -891,10 +913,10 @@ class _AppleTopPickPoster extends StatelessWidget {
       onTap: onTap,
       pressedScale: 0.96,
       child: SizedBox(
-        width: 220,
-        height: 252,
+        width: 196,
+        height: 196,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(18),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -909,34 +931,36 @@ class _AppleTopPickPoster extends StatelessWidget {
               ),
               if (coverUrl.isNotEmpty)
                 Positioned.fill(
-                  child: MeluneArtwork(url: coverUrl, size: 254, radius: 0),
+                  child: MeluneArtwork(url: coverUrl, size: 200, radius: 0),
                 ),
               DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.36, 0.72, 1.0],
+                    stops: const [0.0, 0.34, 0.70, 1.0],
                     colors: [
                       const Color(0x52000000),
                       gradA.withValues(alpha: 0.12),
-                      gradB.withValues(alpha: 0.74),
-                      const Color(0xE208080C),
+                      gradB.withValues(alpha: 0.76),
+                      const Color(0xE608080C),
                     ],
                   ),
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(15),
+                padding: const EdgeInsets.all(13),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       kicker,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 10,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
+                        letterSpacing: 0.9,
                         color: Color(0xDBFFFFFF),
                       ),
                     ),
@@ -954,20 +978,20 @@ class _AppleTopPickPoster extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 21,
+                                  fontSize: 18.5,
                                   fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.4,
+                                  letterSpacing: -0.35,
                                   color: Colors.white,
                                 ),
                               ),
-                              const SizedBox(height: 3),
+                              const SizedBox(height: 2),
                               Text(
                                 subtitle,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 1.25,
+                                  fontSize: 11.5,
+                                  height: 1.22,
                                   color: Color(0xCCFFFFFF),
                                 ),
                               ),
@@ -977,8 +1001,8 @@ class _AppleTopPickPoster extends StatelessWidget {
                         const SizedBox(width: 8),
                         AppleGlassCircleButton(
                           icon: CupertinoIcons.play_fill,
-                          size: 38,
-                          iconSize: 17,
+                          size: 34,
+                          iconSize: 15.5,
                           onArtwork: true,
                           onTap: onPlay,
                         ),
@@ -1013,19 +1037,24 @@ class _HomeShortcutEntry {
   final VoidCallback onTap;
 }
 
-/// Spacious 2-Column Customizable Quick Hub & Extensions Grid for Mobile Home (Issue #149):
+/// Customizable Quick Hub & Extensions Section for Mobile Home (Issues #149, #160):
 /// Merges built-in high-frequency shortcuts (弥音接力 / 音效均衡 / 歌词工坊 / 听歌档案)
-/// with installed enabled plugins, and supports custom reordering & visibility toggles!
+/// with installed enabled plugins, supports horizontal rail vs 2-column grid layout,
+/// custom drag-reordering, and true full-hide (`SizedBox.shrink()`) when all items are hidden.
 class _HomeQuickHubGrid extends StatelessWidget {
   const _HomeQuickHubGrid({
     required this.app,
-    required this.pinnedPlugins,
+    required this.allEntries,
   });
 
   final MeluneAppState app;
-  final List<InstalledMelunePlugin> pinnedPlugins;
+  final List<_HomeShortcutEntry> allEntries;
 
-  List<_HomeShortcutEntry> _buildAllEntries(BuildContext context) {
+  static List<_HomeShortcutEntry> buildAllEntries(
+    BuildContext context,
+    MeluneAppState app,
+    List<InstalledMelunePlugin> pinnedPlugins,
+  ) {
     final entries = <_HomeShortcutEntry>[
       _HomeShortcutEntry(
         id: 'builtin:connect',
@@ -1081,8 +1110,9 @@ class _HomeQuickHubGrid extends StatelessWidget {
     return entries;
   }
 
-  void _openCustomizeSheet(
+  static void openCustomizeSheet(
     BuildContext context,
+    MeluneAppState app,
     List<_HomeShortcutEntry> allEntries,
   ) {
     final map = {for (final e in allEntries) e.id: e};
@@ -1148,7 +1178,40 @@ class _HomeQuickHubGrid extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: AppleGlassPillButton(
+                          key: const ValueKey('home_shortcuts_layout_horizontal'),
+                          icon: CupertinoIcons.rectangle_split_3x1,
+                          label: '横向滑动',
+                          height: 32,
+                          horizontalPadding: 12,
+                          fontSize: 12,
+                          accentFill: app.homeShortcutsLayout == 'horizontal',
+                          onTap: () => app.setHomeShortcutsLayout('horizontal'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: AppleGlassPillButton(
+                          key: const ValueKey('home_shortcuts_layout_grid'),
+                          icon: CupertinoIcons.square_grid_2x2,
+                          label: '双列网格',
+                          height: 32,
+                          horizontalPadding: 12,
+                          fontSize: 12,
+                          accentFill: app.homeShortcutsLayout == 'grid',
+                          onTap: () => app.setHomeShortcutsLayout('grid'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
                 // Full-height Expanded ReorderableList (Fixes #139: ZERO 360px cap / bottom void!)
                 Expanded(
                   child: CustomScrollView(
@@ -1315,9 +1378,87 @@ class _HomeQuickHubGrid extends StatelessWidget {
     );
   }
 
+  Widget _buildShortcutCard(
+    BuildContext context,
+    _HomeShortcutEntry item, {
+    required bool compact,
+  }) {
+    final iconBox = compact ? 34.0 : 36.0;
+    final iconRadius = compact ? 10.0 : 11.0;
+    return AppleSpringTap(
+      pressedScale: 0.97,
+      onTap: item.onTap,
+      child: Container(
+        alignment: Alignment.centerLeft,
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 11 : 12,
+          vertical: compact ? 8 : 11,
+        ),
+        decoration: BoxDecoration(
+          color: ApplePalette.groupedCard(context),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: ApplePalette.cardBorder(context),
+            width: 0.75,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: iconBox,
+              height: iconBox,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: item.gradient,
+                ),
+                borderRadius: BorderRadius.circular(iconRadius),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                item.icon,
+                size: compact ? 16.5 : 17.5,
+                color: Colors.white,
+              ),
+            ),
+            SizedBox(width: compact ? 9 : 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: ApplePalette.label(context),
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  Text(
+                    item.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: ApplePalette.secondaryLabel(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final allEntries = _buildAllEntries(context);
     final map = {for (final e in allEntries) e.id: e};
     final orderedIds =
         app.resolvedHomeShortcutIds(allEntries.map((e) => e.id).toList());
@@ -1326,11 +1467,16 @@ class _HomeQuickHubGrid extends StatelessWidget {
         if (!app.hiddenHomeShortcuts.contains(id) && map[id] != null) map[id]!,
     ];
 
+    // Issue #160: Full-Hide — ZERO section header, ZERO placeholder card, ZERO extra spacing!
+    if (visibleEntries.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
     return Column(
       key: const ValueKey('home_quick_hub_grid'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Row(
@@ -1353,30 +1499,28 @@ class _HomeQuickHubGrid extends StatelessWidget {
                 height: 28,
                 horizontalPadding: 10,
                 fontSize: 11.5,
-                onTap: () => _openCustomizeSheet(context, allEntries),
+                onTap: () => openCustomizeSheet(context, app, allEntries),
               ),
             ],
           ),
         ),
         const SizedBox(height: 10),
-        if (visibleEntries.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: AppleSpringTap(
-              onTap: () => _openCustomizeSheet(context, allEntries),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: ApplePalette.groupedCard(context),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: ApplePalette.cardBorder(context)),
-                ),
-                child: Text(
-                  '已隐藏全部快捷入口，点此重新开启或排序',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: ApplePalette.secondaryLabel(context),
-                  ),
+        if (app.homeShortcutsLayout == 'horizontal')
+          SizedBox(
+            height: 68,
+            child: ListView.separated(
+              key: const ValueKey('home_quick_hub_horizontal_list'),
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              physics: const BouncingScrollPhysics(),
+              itemCount: visibleEntries.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (ctx, idx) => SizedBox(
+                width: 164,
+                child: _buildShortcutCard(
+                  ctx,
+                  visibleEntries[idx],
+                  compact: true,
                 ),
               ),
             ),
@@ -1396,77 +1540,10 @@ class _HomeQuickHubGrid extends StatelessWidget {
                     for (final item in visibleEntries)
                       SizedBox(
                         width: cardW,
-                        child: AppleSpringTap(
-                          pressedScale: 0.97,
-                          onTap: item.onTap,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 11,
-                            ),
-                            decoration: BoxDecoration(
-                              color: ApplePalette.groupedCard(context),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: ApplePalette.cardBorder(context),
-                                width: 0.75,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: item.gradient,
-                                    ),
-                                    borderRadius: BorderRadius.circular(11),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Icon(
-                                    item.icon,
-                                    size: 17.5,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        item.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: ApplePalette.label(context),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 1.5),
-                                      Text(
-                                        item.subtitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: ApplePalette.secondaryLabel(
-                                            context,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        child: _buildShortcutCard(
+                          ctx,
+                          item,
+                          compact: false,
                         ),
                       ),
                   ],

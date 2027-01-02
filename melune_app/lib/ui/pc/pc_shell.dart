@@ -88,6 +88,8 @@ class _MelunePcShellState extends State<MelunePcShell>
   final FocusNode _searchFocus = FocusNode();
   final FocusNode _keyboardFocus = FocusNode();
   final ValueNotifier<Offset?> _pointerGlobal = ValueNotifier<Offset?>(null);
+  int _lastPointerPushMs = 0;
+  Offset? _lastPointerOffset;
   List<String> _searchSuggestions = const [];
   bool _createPlaylistDialogOpen = false;
   final TextEditingController _newPlaylistCtrl = TextEditingController();
@@ -472,6 +474,7 @@ class _MelunePcShellState extends State<MelunePcShell>
     final unifiedBg = dark ? const Color(0xFF0A0C12) : const Color(0xFFEDF0F7);
     final ambientOn =
         app.desktopAmbientTint && app.colorStyle != ColorStyle.monochrome;
+    final overlayInspector = MediaQuery.sizeOf(context).width < 1120;
 
     return ValueListenableBuilder<bool>(
       valueListenable: bridge.isMiniMode,
@@ -486,11 +489,24 @@ class _MelunePcShellState extends State<MelunePcShell>
           pointerGlobal: _pointerGlobal,
           child: MouseRegion(
             onHover: (e) {
-              if (bridge.cursorGlassLightEnabled.value) {
-                _pointerGlobal.value = e.position;
+              if (!bridge.cursorGlassLightEnabled.value) return;
+              // Throttle edge-only specular light to <=30fps & >=4px movement
+              // so Windows mouse polling never saturates Flutter's frame pipeline!
+              final nowMs = DateTime.now().millisecondsSinceEpoch;
+              final prev = _lastPointerOffset;
+              if (nowMs - _lastPointerPushMs < 32 &&
+                  prev != null &&
+                  (e.position - prev).distanceSquared < 16.0) {
+                return;
               }
+              _lastPointerPushMs = nowMs;
+              _lastPointerOffset = e.position;
+              _pointerGlobal.value = e.position;
             },
-            onExit: (_) => _pointerGlobal.value = null,
+            onExit: (_) {
+              _lastPointerOffset = null;
+              _pointerGlobal.value = null;
+            },
             child: Focus(
               focusNode: _keyboardFocus,
               autofocus: true,
@@ -531,7 +547,7 @@ class _MelunePcShellState extends State<MelunePcShell>
                     ),
 
                     // Apple Music macOS Tahoe 3-Column 16px Rounded Glass Workspace
-                    // with GPU-composited Depth Recede (scale 1.0 -> 0.968) when Fullscreen Stage rises!
+                    // wrapped in RepaintBoundary so fullscreen slide-in scales a single cached GPU layer!
                     Offstage(
                       offstage: _immersiveCtrl.isCompleted,
                       child: IgnorePointer(
@@ -540,8 +556,9 @@ class _MelunePcShellState extends State<MelunePcShell>
                           enabled: !_immersiveCtrl.isCompleted,
                           child: AnimatedBuilder(
                             animation: _immersiveCurve,
-                            child: Column(
-                              children: [
+                            child: RepaintBoundary(
+                              child: Column(
+                                children: [
                                 // Frameless macOS Titlebar seamlessly floating over outer ambient backdrop (ZERO harsh divider line!)
                                 RepaintBoundary(
                                   child: PcTitlebar(
@@ -669,64 +686,66 @@ class _MelunePcShellState extends State<MelunePcShell>
                                           ),
                                         ),
 
-                                        // Column 3: Smoothly Sliding 16px Rounded Right Inspector Island (0 -> 328px!)
-                                        AnimatedBuilder(
-                                          animation: _inspectorCurve,
-                                          builder: (_, inspectorIsland) {
-                                            final t = _inspectorCurve.value;
-                                            if (t <= 0.001) {
-                                              return const SizedBox.shrink(
-                                                key: ValueKey(
-                                                  'pc_inspector_closed',
+                                        // Column 3: Smoothly Sliding 16px Rounded Right Inspector Island (0 -> 328px on >=1120px!)
+                                        if (!overlayInspector)
+                                          AnimatedBuilder(
+                                            animation: _inspectorCurve,
+                                            builder: (_, inspectorIsland) {
+                                              final t = _inspectorCurve.value;
+                                              if (t <= 0.001) {
+                                                return const SizedBox.shrink(
+                                                  key: ValueKey(
+                                                    'pc_inspector_closed',
+                                                  ),
+                                                );
+                                              }
+                                              return SizedBox(
+                                                key: const ValueKey(
+                                                  'pc_inspector_slot',
                                                 ),
-                                              );
-                                            }
-                                            return SizedBox(
-                                              key: const ValueKey(
-                                                'pc_inspector_slot',
-                                              ),
-                                              width: 328.0 * t,
-                                              child: ClipRect(
-                                                child: OverflowBox(
-                                                  minWidth: 328.0,
-                                                  maxWidth: 328.0,
-                                                  alignment:
-                                                      Alignment.centerLeft,
-                                                  child: Opacity(
-                                                    opacity: t.clamp(0.0, 1.0),
-                                                    child: Transform.translate(
-                                                      offset: Offset(
-                                                        (1.0 - t) * 18.0,
-                                                        0,
+                                                width: 328.0 * t,
+                                                child: ClipRect(
+                                                  child: OverflowBox(
+                                                    minWidth: 328.0,
+                                                    maxWidth: 328.0,
+                                                    alignment:
+                                                        Alignment.centerLeft,
+                                                    child: Opacity(
+                                                      opacity: t.clamp(0.0, 1.0),
+                                                      child: Transform.translate(
+                                                        offset: Offset(
+                                                          (1.0 - t) * 18.0,
+                                                          0,
+                                                        ),
+                                                        child: inspectorIsland,
                                                       ),
-                                                      child: inspectorIsland,
                                                     ),
                                                   ),
                                                 ),
+                                              );
+                                            },
+                                            child: Padding(
+                                              padding: const EdgeInsets.only(
+                                                left: 8,
                                               ),
-                                            );
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.only(
-                                              left: 8,
-                                            ),
-                                            child: RepaintBoundary(
-                                              child: PcGlassIsland(
-                                                key: const ValueKey(
-                                                  'pc_inspector_island',
+                                              child: RepaintBoundary(
+                                                child: PcGlassIsland(
+                                                  key: const ValueKey(
+                                                    'pc_inspector_island',
+                                                  ),
+                                                  variant: PcGlassIslandVariant
+                                                      .inspector,
+                                                  child: PcRightInspector(pc: _pc),
                                                 ),
-                                                variant: PcGlassIslandVariant
-                                                    .inspector,
-                                                child: PcRightInspector(pc: _pc),
                                               ),
                                             ),
                                           ),
-                                        ),
                                       ],
                                     ),
                                   ),
                                 ),
                               ],
+                              ),
                             ),
                             builder: (_, workspace) {
                               final t = _immersiveCurve.value;
@@ -756,6 +775,50 @@ class _MelunePcShellState extends State<MelunePcShell>
                       ),
                     ),
 
+                    // Narrow-Window Floating Right Inspector Overlay (<1120px: never crushes center canvas!)
+                    if (overlayInspector)
+                      AnimatedBuilder(
+                        animation: _inspectorCurve,
+                        builder: (_, drawerChild) {
+                          final t = _inspectorCurve.value;
+                          if (t <= 0.001) return const SizedBox.shrink();
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _pc.setInspectorOpen(false),
+                                child: ColoredBox(
+                                  color: Color.fromRGBO(
+                                    4,
+                                    6,
+                                    12,
+                                    (0.32 * t).clamp(0.0, 0.36),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                right: 10,
+                                top: 48,
+                                bottom: 10,
+                                width: 320,
+                                child: Transform.translate(
+                                  offset: Offset((1.0 - t) * 340.0, 0),
+                                  child: drawerChild,
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                        child: RepaintBoundary(
+                          child: PcGlassIsland(
+                            key: const ValueKey('pc_inspector_island'),
+                            variant: PcGlassIslandVariant.inspector,
+                            child: PcRightInspector(pc: _pc),
+                          ),
+                        ),
+                      ),
+
                     // Anchored Liquid Glass Popovers (Account / Search / Quality / AudioFX / Connect)
                     PcPopoverLayer(
                       pc: _pc,
@@ -769,6 +832,7 @@ class _MelunePcShellState extends State<MelunePcShell>
                     ),
 
                     // Zero-Freeze Hot-Kept Fullscreen Immersive Cinema Stage Overlay
+                    // (ZERO per-frame dynamic ClipRRect stencil reallocations during slide!)
                     if (_immersiveHotMounted)
                       Offstage(
                         offstage: _immersiveCtrl.isDismissed,
@@ -776,33 +840,19 @@ class _MelunePcShellState extends State<MelunePcShell>
                           enabled: !_immersiveCtrl.isDismissed,
                           child: SlideTransition(
                             position: _immersiveSlide,
-                            child: AnimatedBuilder(
-                              animation: _immersiveCurve,
-                              builder: (_, stageChild) {
-                                final corner =
-                                    (1.0 - _immersiveCurve.value) * 20.0;
-                                if (corner <= 0.25) return stageChild!;
-                                return ClipRRect(
-                                  borderRadius: BorderRadius.vertical(
-                                    top: Radius.circular(corner),
-                                  ),
-                                  child: stageChild,
-                                );
-                              },
-                              child: RepaintBoundary(
-                                child: ValueListenableBuilder<bool>(
-                                  key: const ValueKey('pc_immersive_slot'),
-                                  valueListenable: bridge.isFullscreen,
-                                  builder: (_, isFs, _) => PcImmersiveStage(
-                                    pc: _pc,
-                                    initialMode: widget.initialImmersiveMode,
-                                    isFullscreen: isFs,
-                                    isActive: !_immersiveCtrl.isDismissed,
-                                    isTransitioning: _immersiveCtrl.isAnimating,
-                                    onClose: () => _pc.setImmersiveOpen(false),
-                                    onToggleFullscreen: () =>
-                                        unawaited(bridge.toggleFullscreen()),
-                                  ),
+                            child: RepaintBoundary(
+                              child: ValueListenableBuilder<bool>(
+                                key: const ValueKey('pc_immersive_slot'),
+                                valueListenable: bridge.isFullscreen,
+                                builder: (_, isFs, _) => PcImmersiveStage(
+                                  pc: _pc,
+                                  initialMode: widget.initialImmersiveMode,
+                                  isFullscreen: isFs,
+                                  isActive: !_immersiveCtrl.isDismissed,
+                                  isTransitioning: _immersiveCtrl.isAnimating,
+                                  onClose: () => _pc.setImmersiveOpen(false),
+                                  onToggleFullscreen: () =>
+                                      unawaited(bridge.toggleFullscreen()),
                                 ),
                               ),
                             ),
@@ -810,19 +860,25 @@ class _MelunePcShellState extends State<MelunePcShell>
                         ),
                       ),
 
-                    // Global Right-Click Liquid Glass Context Menu
-                    if (_pc.contextMenu != null)
-                      PcContextMenuOverlay(
-                        request: _pc.contextMenu!,
-                        onDismiss: _pc.closeOverlays,
-                      ),
-
-                    // Global Apple Spotlight Liquid Glass Command Palette (`Ctrl+K`)
-                    if (_pc.commandPaletteOpen)
-                      PcCommandPaletteOverlay(
-                        pc: _pc,
-                        onDismiss: () => _pc.setCommandPaletteOpen(false),
-                      ),
+                    // Isolated Overlay Listeners (0% rebuild of 3-column workspace on click!)
+                    ValueListenableBuilder<int>(
+                      valueListenable: _pc.overlayRevision,
+                      builder: (context, _, _) {
+                        if (_pc.contextMenu != null) {
+                          return PcContextMenuOverlay(
+                            request: _pc.contextMenu!,
+                            onDismiss: _pc.closeOverlays,
+                          );
+                        }
+                        if (_pc.commandPaletteOpen) {
+                          return PcCommandPaletteOverlay(
+                            pc: _pc,
+                            onDismiss: () => _pc.setCommandPaletteOpen(false),
+                          );
+                        }
+                        return const SizedBox.shrink();
+                      },
+                    ),
 
                     // Compact Glass Create-Playlist Modal
                     if (_createPlaylistDialogOpen)

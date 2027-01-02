@@ -144,14 +144,21 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                             ),
                           ),
                         ),
-                      // Dock Interactive Content
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                      // Dock Interactive Content (fully responsive across wide & narrow windows!)
+                      LayoutBuilder(
+                        builder: (context, dockBox) {
+                          final compactDock = dockBox.maxWidth < 680;
+                          final ultraCompact = dockBox.maxWidth < 500;
+                          final coverSize = compactDock ? 42.0 : 50.0;
+                          return Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: compactDock ? 12 : 18,
+                        ),
                         child: Row(
                           children: [
-                                // LEFT (29%): Luminous Cover + Track Identity + Quality Pill + Heart
+                                // LEFT: Luminous Cover + Track Identity + Quality Pill + Heart
                                 Expanded(
-                                  flex: 29,
+                                  flex: compactDock ? 27 : 29,
                                   child: Row(
                                     children: [
                                       MouseRegion(
@@ -203,8 +210,8 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                       child: MeluneArtwork(
                                                         url: app
                                                             .activeDisplayCoverUrl,
-                                                        size: 50,
-                                                        radius: 12,
+                                                        size: coverSize,
+                                                        radius: compactDock ? 10 : 12,
                                                       ),
                                                     ),
                                                   ),
@@ -437,7 +444,7 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                     ),
                                                   ),
                                                 ),
-                                                if (song != null) ...[
+                                                if (song != null && !compactDock) ...[
                                                   const SizedBox(width: 7),
                                                   MouseRegion(
                                                     cursor:
@@ -484,7 +491,7 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                           ],
                                         ),
                                       ),
-                                      if (song != null) ...[
+                                      if (song != null && !ultraCompact) ...[
                                         const SizedBox(width: 4),
                                         _DockIconBtn(
                                           icon: isFav
@@ -502,21 +509,24 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                   ),
                                 ),
 
-                                // CENTER (36%): Spacious Transport + 60fps Chorus Scrubber
+                                // CENTER: Spacious Transport (scale-down safe!) + 60fps Chorus Scrubber
                                 Expanded(
-                                  flex: 36,
+                                  flex: compactDock ? 38 : 36,
                                   child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: compactDock ? 6 : 10,
                                     ),
                                     child: Column(
                                       mainAxisAlignment:
                                           MainAxisAlignment.center,
                                       children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
+                                        FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
                                             _DockIconBtn(
                                               icon: app.playMode ==
                                                       PlayMode.shuffle
@@ -550,17 +560,21 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                               onTap: app.nextTrack,
                                             ),
                                             const SizedBox(width: 10),
-                                            _DockIconBtn(
-                                              icon: CupertinoIcons
-                                                  .slider_horizontal_3,
-                                              active: widget.pc.activePopover ==
-                                                      PcPopoverKind.audioFx ||
-                                                  app.activeSongEffectId !=
-                                                      'off',
-                                              size: 15,
-                                              onTap: () =>
-                                                  widget.pc.togglePopover(
-                                                PcPopoverKind.audioFx,
+                                            ValueListenableBuilder<int>(
+                                              valueListenable:
+                                                  widget.pc.overlayRevision,
+                                              builder: (_, _, _) => _DockIconBtn(
+                                                icon: CupertinoIcons
+                                                    .slider_horizontal_3,
+                                                active: widget.pc.activePopover ==
+                                                        PcPopoverKind.audioFx ||
+                                                    app.activeSongEffectId !=
+                                                        'off',
+                                                size: 15,
+                                                onTap: () =>
+                                                    widget.pc.togglePopover(
+                                                  PcPopoverKind.audioFx,
+                                                ),
                                               ),
                                             ),
                                             if (app.activeSongEffectId !=
@@ -603,6 +617,7 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                             ],
                                           ],
                                         ),
+                                        ),
                                         const SizedBox(height: 6),
                                         ValueListenableBuilder<int>(
                                           valueListenable:
@@ -629,26 +644,27 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                     : formatClockMs(curMs);
                                             return Row(
                                               children: [
-                                                SizedBox(
-                                                  width: 36,
-                                                  child: Text(
-                                                    displayLeft,
-                                                    style: TextStyle(
-                                                      fontSize: 10.5,
-                                                      fontFeatures: const [
-                                                        FontFeature
-                                                            .tabularFigures(),
-                                                      ],
-                                                      color: _hoverScrubRatio !=
-                                                              null
-                                                          ? accent
-                                                          : ApplePalette
-                                                              .tertiaryLabel(
-                                                              context,
-                                                            ),
+                                                if (!ultraCompact)
+                                                  SizedBox(
+                                                    width: compactDock ? 32 : 36,
+                                                    child: Text(
+                                                      displayLeft,
+                                                      style: TextStyle(
+                                                        fontSize: 10.5,
+                                                        fontFeatures: const [
+                                                          FontFeature
+                                                              .tabularFigures(),
+                                                        ],
+                                                        color: _hoverScrubRatio !=
+                                                                null
+                                                            ? accent
+                                                            : ApplePalette
+                                                                .tertiaryLabel(
+                                                                context,
+                                                              ),
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
                                                 Expanded(
                                                   child: LayoutBuilder(
                                                     builder: (ctx, box) =>
@@ -938,24 +954,25 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                                     ),
                                                   ),
                                                 ),
-                                                SizedBox(
-                                                  width: 36,
-                                                  child: Text(
-                                                    formatClockMs(durMs),
-                                                    textAlign: TextAlign.right,
-                                                    style: TextStyle(
-                                                      fontSize: 10.5,
-                                                      fontFeatures: const [
-                                                        FontFeature
-                                                            .tabularFigures(),
-                                                      ],
-                                                      color: ApplePalette
-                                                          .tertiaryLabel(
-                                                        context,
+                                                if (!ultraCompact)
+                                                  SizedBox(
+                                                    width: compactDock ? 32 : 36,
+                                                    child: Text(
+                                                      formatClockMs(durMs),
+                                                      textAlign: TextAlign.right,
+                                                      style: TextStyle(
+                                                        fontSize: 10.5,
+                                                        fontFeatures: const [
+                                                          FontFeature
+                                                              .tabularFigures(),
+                                                        ],
+                                                        color: ApplePalette
+                                                            .tertiaryLabel(
+                                                          context,
+                                                        ),
                                                       ),
                                                     ),
                                                   ),
-                                                ),
                                               ],
                                             );
                                           },
@@ -975,25 +992,31 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                       mainAxisAlignment: MainAxisAlignment.end,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                      ValueListenableBuilder<bool>(
+                                      ValueListenableBuilder<int>(
                                         valueListenable:
-                                            bridge.taskbarLyricsVisible,
-                                        builder: (_, tbVis, _) =>
+                                            widget.pc.overlayRevision,
+                                        builder: (_, _, _) =>
                                             ValueListenableBuilder<bool>(
                                           valueListenable:
-                                              bridge.desktopLyricsVisible,
-                                          builder: (_, deskVis, _) =>
-                                              _DockTextPill(
-                                            key: const ValueKey(
-                                              'pc_dock_lyrics_pill',
-                                            ),
-                                            label: '词',
-                                            active: tbVis ||
-                                                deskVis ||
-                                                widget.pc.activePopover ==
-                                                    PcPopoverKind.lyricsQuick,
-                                            onTap: () => widget.pc.togglePopover(
-                                              PcPopoverKind.lyricsQuick,
+                                              bridge.taskbarLyricsVisible,
+                                          builder: (_, tbVis, _) =>
+                                              ValueListenableBuilder<bool>(
+                                            valueListenable:
+                                                bridge.desktopLyricsVisible,
+                                            builder: (_, deskVis, _) =>
+                                                _DockTextPill(
+                                              key: const ValueKey(
+                                                'pc_dock_lyrics_pill',
+                                              ),
+                                              label: '词',
+                                              active: tbVis ||
+                                                  deskVis ||
+                                                  widget.pc.activePopover ==
+                                                      PcPopoverKind.lyricsQuick,
+                                              onTap: () =>
+                                                  widget.pc.togglePopover(
+                                                PcPopoverKind.lyricsQuick,
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -1035,16 +1058,20 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                         ),
                                       ),
                                       const SizedBox(width: 6),
-                                      _DockIconBtn(
-                                        icon: CupertinoIcons.link,
-                                        active: widget.pc.activePopover ==
+                                      ValueListenableBuilder<int>(
+                                        valueListenable:
+                                            widget.pc.overlayRevision,
+                                        builder: (_, _, _) => _DockIconBtn(
+                                          icon: CupertinoIcons.link,
+                                          active: widget.pc.activePopover ==
+                                              PcPopoverKind.connect,
+                                          dotColor: connectOnline
+                                              ? const Color(0xFF30D158)
+                                              : null,
+                                          size: 15.5,
+                                          onTap: () => widget.pc.togglePopover(
                                             PcPopoverKind.connect,
-                                        dotColor: connectOnline
-                                            ? const Color(0xFF30D158)
-                                            : null,
-                                        size: 15.5,
-                                        onTap: () => widget.pc.togglePopover(
-                                          PcPopoverKind.connect,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 10),
@@ -1177,7 +1204,9 @@ class _PcPlayerDockState extends State<PcPlayerDock> {
                                 ),
                               ],
                             ),
-                          ),
+                          );
+                        },
+                      ),
                         ],
                       ),
                     ),

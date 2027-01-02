@@ -33,120 +33,168 @@ class PcPopoverLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kind = pc.activePopover;
-    if (kind == PcPopoverKind.none) return const SizedBox.shrink();
+    return ValueListenableBuilder<int>(
+      valueListenable: pc.overlayRevision,
+      builder: (context, _, _) {
+        final kind = pc.activePopover;
+        if (kind == PcPopoverKind.none) return const SizedBox.shrink();
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: pc.closeOverlays,
-          child: const SizedBox.expand(),
-        ),
-        switch (kind) {
-          PcPopoverKind.account => Positioned(
-              right: 16,
-              top: 50,
-              width: 304,
-              child: _GlassPopoverCard(
-                fromTop: true,
-                child: _AccountPopoverBody(pc: pc),
-              ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: pc.closeOverlays,
+              child: const SizedBox.expand(),
             ),
-          PcPopoverKind.searchSuggest => Positioned(
-              top: 50,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: SizedBox(
-                  width: 368,
+            switch (kind) {
+              PcPopoverKind.account => Positioned(
+                  right: 16,
+                  top: 50,
+                  width: 304,
                   child: _GlassPopoverCard(
+                    key: const ValueKey('pop_account'),
                     fromTop: true,
-                    child: _SearchSuggestBody(
-                      pc: pc,
-                      suggestions: searchSuggestions,
-                      onSelect: onSelectSearchTerm,
+                    child: _AccountPopoverBody(pc: pc),
+                  ),
+                ),
+              PcPopoverKind.searchSuggest => Positioned(
+                  top: 50,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: SizedBox(
+                      width: 368,
+                      child: _GlassPopoverCard(
+                        key: const ValueKey('pop_search'),
+                        fromTop: true,
+                        child: _SearchSuggestBody(
+                          pc: pc,
+                          suggestions: searchSuggestions,
+                          onSelect: onSelectSearchTerm,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          PcPopoverKind.quality => Positioned(
-              left: 244,
-              bottom: 92,
-              width: 320,
-              child: _GlassPopoverCard(child: _QualityPopoverBody(pc: pc)),
-            ),
-          PcPopoverKind.audioFx => Positioned(
-              left: 0,
-              right: 0,
-              bottom: 92,
-              child: Center(
-                child: SizedBox(
-                  width: 368,
-                  child: _GlassPopoverCard(child: _AudioFxPopoverBody(pc: pc)),
+              PcPopoverKind.quality => Positioned(
+                  left: 244,
+                  bottom: 92,
+                  width: 320,
+                  child: _GlassPopoverCard(
+                    key: const ValueKey('pop_quality'),
+                    child: _QualityPopoverBody(pc: pc),
+                  ),
                 ),
-              ),
-            ),
-          PcPopoverKind.connect => Positioned(
-              right: pc.inspectorOpen ? 344 : 24,
-              bottom: 92,
-              width: 312,
-              child: _GlassPopoverCard(child: _ConnectPopoverBody(pc: pc)),
-            ),
-          PcPopoverKind.lyricsQuick => Positioned(
-              right: pc.inspectorOpen ? 448 : 136,
-              bottom: 92,
-              width: 308,
-              child: _GlassPopoverCard(child: _LyricsQuickPopoverBody(pc: pc)),
-            ),
-          PcPopoverKind.none => const SizedBox.shrink(),
-        },
-      ],
+              PcPopoverKind.audioFx => Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 92,
+                  child: Center(
+                    child: SizedBox(
+                      width: 368,
+                      child: _GlassPopoverCard(
+                        key: const ValueKey('pop_audiofx'),
+                        child: _AudioFxPopoverBody(pc: pc),
+                      ),
+                    ),
+                  ),
+                ),
+              PcPopoverKind.connect => Positioned(
+                  right: pc.inspectorOpen ? 344 : 24,
+                  bottom: 92,
+                  width: 312,
+                  child: _GlassPopoverCard(
+                    key: const ValueKey('pop_connect'),
+                    child: _ConnectPopoverBody(pc: pc),
+                  ),
+                ),
+              PcPopoverKind.lyricsQuick => Positioned(
+                  right: pc.inspectorOpen ? 448 : 136,
+                  bottom: 92,
+                  width: 308,
+                  child: _GlassPopoverCard(
+                    key: const ValueKey('pop_lyrics'),
+                    child: _LyricsQuickPopoverBody(pc: pc),
+                  ),
+                ),
+              PcPopoverKind.none => const SizedBox.shrink(),
+            },
+          ],
+        );
+      },
     );
   }
 }
 
-class _GlassPopoverCard extends StatelessWidget {
-  const _GlassPopoverCard({required this.child, this.fromTop = false});
+class _GlassPopoverCard extends StatefulWidget {
+  const _GlassPopoverCard({
+    super.key,
+    required this.child,
+    this.fromTop = false,
+  });
   final Widget child;
   final bool fromTop;
 
   @override
+  State<_GlassPopoverCard> createState() => _GlassPopoverCardState();
+}
+
+class _GlassPopoverCardState extends State<_GlassPopoverCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: PcPrismMotion.popover,
+  )..forward();
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _ctrl,
+    curve: PcPrismMotion.springPop,
+  );
+  late final Animation<double> _scale = Tween<double>(
+    begin: 0.96,
+    end: 1.0,
+  ).animate(_curve);
+  late final Animation<Offset> _slide = Tween<Offset>(
+    begin: Offset(0, widget.fromTop ? -0.04 : 0.04),
+    end: Offset.zero,
+  ).animate(_curve);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final dark = ApplePalette.isDark(context);
-    final anchorDy = fromTop ? -7.0 : 7.0;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: PcPrismMotion.popover,
-      curve: PcPrismMotion.springPop,
-      builder: (_, t, body) => Opacity(
-        opacity: t.clamp(0.0, 1.0),
-        child: Transform.translate(
-          offset: Offset(0, (1.0 - t) * anchorDy),
-          child: Transform.scale(
-            scale: 0.95 + 0.05 * t,
-            alignment: fromTop ? Alignment.topCenter : Alignment.bottomCenter,
-            child: body,
+    return FadeTransition(
+      opacity: _curve,
+      child: SlideTransition(
+        position: _slide,
+        child: ScaleTransition(
+          scale: _scale,
+          alignment:
+              widget.fromTop ? Alignment.topCenter : Alignment.bottomCenter,
+          child: PcGlassSurface(
+            borderRadius: 20,
+            blurSigma: 0,
+            padding: const EdgeInsets.all(15),
+            backgroundColor:
+                dark ? const Color(0xF0151822) : const Color(0xF5FFFFFF),
+            borderColor:
+                dark ? const Color(0x32FFFFFF) : const Color(0x200B0D14),
+            shadows: [
+              BoxShadow(
+                color: const Color(0xFF000000)
+                    .withValues(alpha: dark ? 0.42 : 0.14),
+                blurRadius: 18,
+                offset: const Offset(0, 10),
+              ),
+            ],
+            child: widget.child,
           ),
         ),
-      ),
-      child: PcGlassSurface(
-        borderRadius: 20,
-        blurSigma: 16,
-        padding: const EdgeInsets.all(15),
-        backgroundColor: dark ? const Color(0xCC151822) : const Color(0xE6FFFFFF),
-        borderColor: dark ? const Color(0x32FFFFFF) : const Color(0x200B0D14),
-        shadows: [
-          BoxShadow(
-            color: const Color(0xFF000000)
-                .withValues(alpha: dark ? 0.50 : 0.16),
-            blurRadius: 34,
-            offset: const Offset(0, 16),
-          ),
-        ],
-        child: child,
       ),
     );
   }

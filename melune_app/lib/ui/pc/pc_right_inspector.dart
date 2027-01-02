@@ -514,7 +514,7 @@ class _PcRightInspectorState extends State<PcRightInspector> {
                     horizontalPadding: 14,
                     bottomPadding: 44,
                     lightSurface: !dark,
-                    disableBlur: true,
+                    subtleInspectorDepth: true,
                     fontSizeOverride: 18.5,
                   ),
                 ),

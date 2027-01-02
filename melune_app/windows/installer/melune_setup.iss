@@ -1,6 +1,6 @@
 ; MELUNE (弥音) Windows x64 Official Inno Setup 6 Installer
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.0-beta.8"
+  #define MyAppVersion "3.0.0-beta.10"
 #endif
 #ifndef SourceBuildDir
   #define SourceBuildDir "..\..\build\windows\x64\runner\Release"
@@ -9,7 +9,7 @@
   #define OutputDirPath "..\..\..\dist-windows"
 #endif
 #ifndef OutputBaseName
-  #define OutputBaseName "MELUNE-v3.0.0-beta.8-Windows-x64-Setup"
+  #define OutputBaseName "MELUNE-v3.0.0-beta.10-Windows-x64-Setup"
 #endif
 
 [Setup]
@@ -19,7 +19,7 @@ AppVerName=弥音 MELUNE {#MyAppVersion}
 AppPublisher=HaydenXue
 AppPublisherURL=https://github.com/HaydenXue/puretone
 AppSupportURL=https://github.com/HaydenXue/puretone/issues
-VersionInfoVersion=3.0.0.311
+VersionInfoVersion=3.0.0.316
 DefaultDirName={autopf}\MELUNE
 DefaultGroupName=弥音 MELUNE
 DisableProgramGroupPage=yes

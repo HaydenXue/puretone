@@ -236,7 +236,15 @@ class _PcSongTableState extends State<PcSongTable> {
         );
     final multiActive = _effectiveMultiSelect;
 
-    return Stack(
+    return LayoutBuilder(
+      builder: (context, tableBox) {
+        final showAlbumCol = tableBox.maxWidth >= 660;
+        final showQualityBadge = tableBox.maxWidth >= 500;
+        final rightColWidth = showAlbumCol
+            ? 208.0
+            : (showQualityBadge ? 168.0 : 124.0);
+
+        return Stack(
       children: [
         CustomScrollView(
           controller: _scrollCtrl,
@@ -245,7 +253,7 @@ class _PcSongTableState extends State<PcSongTable> {
             if (widget.headerWidget != null)
               SliverToBoxAdapter(child: widget.headerWidget!),
 
-            // Seamless Sticky 5-Column Sortable Table Header
+            // Seamless Sticky Responsive Sortable Table Header (hides Album < 660px & embeds Locate Current!)
             SliverPersistentHeader(
               pinned: true,
               delegate: _PcTableHeaderDelegate(
@@ -286,7 +294,7 @@ class _PcSongTableState extends State<PcSongTable> {
                         ),
                       ),
                       Expanded(
-                        flex: 38,
+                        flex: showAlbumCol ? 38 : 48,
                         child: _SortableHeaderCell(
                           label: '歌曲',
                           active: _sortCol == _PcSortColumn.title,
@@ -295,7 +303,7 @@ class _PcSongTableState extends State<PcSongTable> {
                         ),
                       ),
                       Expanded(
-                        flex: 20,
+                        flex: showAlbumCol ? 20 : 28,
                         child: _SortableHeaderCell(
                           label: '歌手',
                           active: _sortCol == _PcSortColumn.artist,
@@ -303,25 +311,73 @@ class _PcSongTableState extends State<PcSongTable> {
                           onTap: () => _toggleSort(_PcSortColumn.artist),
                         ),
                       ),
-                      Expanded(
-                        flex: 20,
-                        child: _SortableHeaderCell(
-                          label: '专辑',
-                          active: _sortCol == _PcSortColumn.album,
-                          asc: _sortAsc,
-                          onTap: () => _toggleSort(_PcSortColumn.album),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 208,
-                        child: Align(
-                          alignment: Alignment.centerRight,
+                      if (showAlbumCol)
+                        Expanded(
+                          flex: 20,
                           child: _SortableHeaderCell(
-                            label: '时长',
-                            active: _sortCol == _PcSortColumn.duration,
+                            label: '专辑',
+                            active: _sortCol == _PcSortColumn.album,
                             asc: _sortAsc,
-                            onTap: () => _toggleSort(_PcSortColumn.duration),
+                            onTap: () => _toggleSort(_PcSortColumn.album),
                           ),
+                        ),
+                      SizedBox(
+                        width: rightColWidth,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            if (hasCurrentInList) ...[
+                              MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  key: const ValueKey('pc_locate_current_btn'),
+                                  onTap: _scrollToCurrentSong,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(
+                                        alpha: dark ? 0.18 : 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: accent.withValues(alpha: 0.34),
+                                        width: 0.7,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          CupertinoIcons.location_fill,
+                                          size: 10.5,
+                                          color: accent,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '定位当前',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: accent,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                            ],
+                            _SortableHeaderCell(
+                              label: '时长',
+                              active: _sortCol == _PcSortColumn.duration,
+                              asc: _sortAsc,
+                              onTap: () => _toggleSort(_PcSortColumn.duration),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -368,6 +424,9 @@ class _PcSongTableState extends State<PcSongTable> {
                         zebra: idx.isOdd,
                         multiSelect: multiActive,
                         selected: isSelected,
+                        showAlbumColumn: showAlbumCol,
+                        showQualityBadge: showQualityBadge,
+                        rightColumnWidth: rightColWidth,
                         showDownloadAction: app.pluginHub.hasMediaDownloader,
                         onTap: () => _handleRowTap(visible, idx, song),
                         onDoubleTap: () => app.playQueue(visible, idx),
@@ -542,56 +601,6 @@ class _PcSongTableState extends State<PcSongTable> {
             ),
           ),
 
-        // Floating Locate Current Song Pill (Ctrl+L)
-        if (hasCurrentInList && !(multiActive && _selectedIds.isNotEmpty))
-          Positioned(
-            right: 26,
-            bottom: 102,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                key: const ValueKey('pc_locate_current_btn'),
-                onTap: _scrollToCurrentSong,
-                child: PcGlassSurface(
-                  borderRadius: 999,
-                  blurSigma: 0,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 7.5,
-                  ),
-                  backgroundColor: dark
-                      ? const Color(0xE8161B29)
-                      : const Color(0xF2FFFFFF),
-                  borderColor: accent.withValues(alpha: 0.36),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(CupertinoIcons.location_fill, size: 13, color: accent),
-                      const SizedBox(width: 6),
-                      Text(
-                        '定位当前',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: ApplePalette.label(context),
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Ctrl+L',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: ApplePalette.tertiaryLabel(context),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-
         // Floating Multi-Select Batch Action Bar
         if (multiActive && _selectedIds.isNotEmpty)
           Positioned(
@@ -680,6 +689,8 @@ class _PcSongTableState extends State<PcSongTable> {
           ),
       ],
     );
+      },
+    );
   }
 }
 
@@ -757,6 +768,9 @@ class _PcSongRow extends StatefulWidget {
     required this.zebra,
     required this.multiSelect,
     required this.selected,
+    required this.showAlbumColumn,
+    required this.showQualityBadge,
+    required this.rightColumnWidth,
     required this.showDownloadAction,
     required this.onTap,
     required this.onDoubleTap,
@@ -779,6 +793,9 @@ class _PcSongRow extends StatefulWidget {
   final bool zebra;
   final bool multiSelect;
   final bool selected;
+  final bool showAlbumColumn;
+  final bool showQualityBadge;
+  final double rightColumnWidth;
   final bool showDownloadAction;
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
@@ -892,9 +909,9 @@ class _PcSongRowState extends State<_PcSongRow> {
 
               // Column 2: Clean Cover + Title + Lossless Badge (NEVER crowded by hover buttons!)
               Expanded(
-                flex: 38,
+                flex: widget.showAlbumColumn ? 38 : 48,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 14),
+                  padding: const EdgeInsets.only(right: 12),
                   child: Row(
                     children: [
                       MeluneArtwork(url: widget.song.coverUrl, size: 38, radius: 8),
@@ -918,11 +935,13 @@ class _PcSongRowState extends State<_PcSongRow> {
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            AppleQualityBadge.fromSong(
-                              widget.song,
-                              compact: true,
-                            ),
+                            if (widget.showQualityBadge) ...[
+                              const SizedBox(width: 6),
+                              AppleQualityBadge.fromSong(
+                                widget.song,
+                                compact: true,
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -933,9 +952,9 @@ class _PcSongRowState extends State<_PcSongRow> {
 
               // Column 3: Artist (clickable)
               Expanded(
-                flex: 20,
+                flex: widget.showAlbumColumn ? 20 : 28,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 14),
+                  padding: const EdgeInsets.only(right: 12),
                   child: GestureDetector(
                     onTap: widget.onArtistTap,
                     child: Text(
@@ -951,31 +970,32 @@ class _PcSongRowState extends State<_PcSongRow> {
                 ),
               ),
 
-              // Column 4: Album (real album name from fixed `albuminfo`, clickable when albumId present)
-              Expanded(
-                flex: 20,
-                child: Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: GestureDetector(
-                    onTap: widget.onAlbumTap,
-                    child: Text(
-                      widget.song.album.isNotEmpty ? widget.song.album : '—',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: widget.song.album.isNotEmpty
-                            ? ApplePalette.secondaryLabel(context)
-                            : ApplePalette.tertiaryLabel(context),
+              // Column 4: Album (auto-hidden when canvas < 660px so title stays crisp!)
+              if (widget.showAlbumColumn)
+                Expanded(
+                  flex: 20,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: GestureDetector(
+                      onTap: widget.onAlbumTap,
+                      child: Text(
+                        widget.song.album.isNotEmpty ? widget.song.album : '—',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: widget.song.album.isNotEmpty
+                              ? ApplePalette.secondaryLabel(context)
+                              : ApplePalette.tertiaryLabel(context),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
 
-              // Column 5: Right-Aligned Desktop Action Toolbar + Duration (1:1 DesktopSongTable.vue!)
+              // Column 5: Right-Aligned Desktop Action Toolbar + Duration (zero overlap!)
               SizedBox(
-                width: 208,
+                width: widget.rightColumnWidth,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
@@ -994,16 +1014,18 @@ class _PcSongRowState extends State<_PcSongRow> {
                         color: ApplePalette.secondaryLabel(context),
                         onTap: widget.onNextTap,
                       ),
-                      _HoverIconBtn(
-                        icon: CupertinoIcons.plus_circle,
-                        color: ApplePalette.secondaryLabel(context),
-                        onTap: widget.onAddToPlaylistTap,
-                      ),
-                      _HoverIconBtn(
-                        icon: CupertinoIcons.chat_bubble_text,
-                        color: ApplePalette.secondaryLabel(context),
-                        onTap: widget.onCommentsTap,
-                      ),
+                      if (widget.showAlbumColumn)
+                        _HoverIconBtn(
+                          icon: CupertinoIcons.plus_circle,
+                          color: ApplePalette.secondaryLabel(context),
+                          onTap: widget.onAddToPlaylistTap,
+                        ),
+                      if (widget.showAlbumColumn)
+                        _HoverIconBtn(
+                          icon: CupertinoIcons.chat_bubble_text,
+                          color: ApplePalette.secondaryLabel(context),
+                          onTap: widget.onCommentsTap,
+                        ),
                       if (widget.showDownloadAction)
                         _HoverIconBtn(
                           icon: CupertinoIcons.arrow_down_to_line,
@@ -1030,7 +1052,7 @@ class _PcSongRowState extends State<_PcSongRow> {
                         onTap: widget.onHeartTap,
                       ),
                     SizedBox(
-                      width: 48,
+                      width: 44,
                       child: Text(
                         durStr,
                         textAlign: TextAlign.right,

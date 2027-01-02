@@ -108,17 +108,17 @@ class _PcPluginsViewState extends State<PcPluginsView> {
       padding: const EdgeInsets.fromLTRB(28, 22, 28, 120),
       physics: const BouncingScrollPhysics(),
       children: [
-        // Top Header + Actions
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Column(
+        // Responsive Top Header + Actions (zero horizontal overflow on narrow windows)
+        LayoutBuilder(
+          builder: (_, box) {
+            final narrow = box.maxWidth < 740;
+            final titleCol = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   '扩展插件中心',
                   style: TextStyle(
-                    fontSize: 26,
+                    fontSize: narrow ? 22 : 26,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.6,
                     color: ApplePalette.label(context),
@@ -127,108 +127,131 @@ class _PcPluginsViewState extends State<PcPluginsView> {
                 const SizedBox(height: 2),
                 Text(
                   'melune-ext/v1 沙盒扩展生态 · 官方与社区插件源管理',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
                     color: ApplePalette.secondaryLabel(context),
                   ),
                 ),
               ],
-            ),
-            const Spacer(),
-            if (updates > 0) ...[
-              AppleGlassPillButton(
-                icon: CupertinoIcons.arrow_up_circle_fill,
-                label: '全部更新 ($updates)',
-                accentFill: true,
-                height: 34,
-                horizontalPadding: 13,
-                fontSize: 12,
-                onTap: () async {
-                  final n = await hub.updateAllAvailable();
-                  app.showToast('已更新 $n 个扩展');
-                },
-              ),
-              const SizedBox(width: 8),
-            ],
-            AppleGlassPillButton(
-              icon: CupertinoIcons.tray_arrow_down,
-              label: '导入扩展包',
-              height: 34,
-              horizontalPadding: 12,
-              fontSize: 12,
-              onTap: () => unawaited(_importLocalFile(app)),
-            ),
-            const SizedBox(width: 8),
-            AppleGlassPillButton(
-              icon: CupertinoIcons.globe,
-              label: '订阅源 (${hub.registries.length})',
-              accentFill: _showRegistryPanel,
-              height: 34,
-              horizontalPadding: 12,
-              fontSize: 12,
-              onTap: () =>
-                  setState(() => _showRegistryPanel = !_showRegistryPanel),
-            ),
-            const SizedBox(width: 8),
-            AppleGlassPillButton(
-              icon: CupertinoIcons.refresh,
-              label: hub.loadingStore ? '刷新中…' : '刷新商店',
-              height: 34,
-              horizontalPadding: 12,
-              fontSize: 12,
-              onTap: () => unawaited(hub.refreshStore()),
-            ),
-          ],
+            );
+            final actionWrap = Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (updates > 0)
+                  AppleGlassPillButton(
+                    icon: CupertinoIcons.arrow_up_circle_fill,
+                    label: '全部更新 ($updates)',
+                    accentFill: true,
+                    height: 34,
+                    horizontalPadding: 13,
+                    fontSize: 12,
+                    onTap: () async {
+                      final n = await hub.updateAllAvailable();
+                      app.showToast('已更新 $n 个扩展');
+                    },
+                  ),
+                AppleGlassPillButton(
+                  icon: CupertinoIcons.tray_arrow_down,
+                  label: '导入扩展包',
+                  height: 34,
+                  horizontalPadding: 12,
+                  fontSize: 12,
+                  onTap: () => unawaited(_importLocalFile(app)),
+                ),
+                AppleGlassPillButton(
+                  icon: CupertinoIcons.globe,
+                  label: '订阅源 (${hub.registries.length})',
+                  accentFill: _showRegistryPanel,
+                  height: 34,
+                  horizontalPadding: 12,
+                  fontSize: 12,
+                  onTap: () =>
+                      setState(() => _showRegistryPanel = !_showRegistryPanel),
+                ),
+                AppleGlassPillButton(
+                  icon: CupertinoIcons.refresh,
+                  label: hub.loadingStore ? '刷新中…' : '刷新商店',
+                  height: 34,
+                  horizontalPadding: 12,
+                  fontSize: 12,
+                  onTap: () => unawaited(hub.refreshStore()),
+                ),
+              ],
+            );
+            if (narrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [titleCol, const SizedBox(height: 12), actionWrap],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(child: titleCol),
+                const SizedBox(width: 14),
+                actionWrap,
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
 
-        // Toolbar: Segment Tabs + Source Filter + Search Box
-        Row(
-          children: [
-            AppleGlassPillButton(
-              label: '已安装 (${hub.installed.length})',
-              accentFill: _tab == 0,
-              height: 34,
-              horizontalPadding: 14,
-              fontSize: 12.5,
-              onTap: () => setState(() => _tab = 0),
-            ),
-            const SizedBox(width: 8),
-            AppleGlassPillButton(
-              label: '扩展商店 (${storeItems.length})',
-              accentFill: _tab == 1,
-              height: 34,
-              horizontalPadding: 14,
-              fontSize: 12.5,
-              onTap: () => setState(() => _tab = 1),
-            ),
-            if (_tab == 1 && hub.registries.length > 1) ...[
-              const SizedBox(width: 14),
-              Container(width: 1, height: 18, color: ApplePalette.hairline(context)),
-              const SizedBox(width: 12),
-              AppleGlassPillButton(
-                label: '全部源',
-                accentFill: _selectedRegistry == 'all',
-                height: 30,
-                horizontalPadding: 11,
-                fontSize: 11.5,
-                onTap: () => setState(() => _selectedRegistry = 'all'),
-              ),
-              for (final reg in hub.registries) ...[
-                const SizedBox(width: 6),
+        // Responsive Toolbar: Segment Tabs + Source Filter + Search Box
+        LayoutBuilder(
+          builder: (_, box) {
+            final narrowBar = box.maxWidth < 720;
+            final pills = Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
                 AppleGlassPillButton(
-                  label: reg.name,
-                  accentFill: _selectedRegistry == reg.url,
-                  height: 30,
-                  horizontalPadding: 11,
-                  fontSize: 11.5,
-                  onTap: () => setState(() => _selectedRegistry = reg.url),
+                  label: '已安装 (${hub.installed.length})',
+                  accentFill: _tab == 0,
+                  height: 34,
+                  horizontalPadding: 14,
+                  fontSize: 12.5,
+                  onTap: () => setState(() => _tab = 0),
                 ),
+                AppleGlassPillButton(
+                  label: '扩展商店 (${storeItems.length})',
+                  accentFill: _tab == 1,
+                  height: 34,
+                  horizontalPadding: 14,
+                  fontSize: 12.5,
+                  onTap: () => setState(() => _tab = 1),
+                ),
+                if (_tab == 1 && hub.registries.length > 1) ...[
+                  Container(
+                    width: 1,
+                    height: 18,
+                    color: ApplePalette.hairline(context),
+                  ),
+                  AppleGlassPillButton(
+                    label: '全部源',
+                    accentFill: _selectedRegistry == 'all',
+                    height: 30,
+                    horizontalPadding: 11,
+                    fontSize: 11.5,
+                    onTap: () => setState(() => _selectedRegistry = 'all'),
+                  ),
+                  for (final reg in hub.registries)
+                    AppleGlassPillButton(
+                      label: reg.name,
+                      accentFill: _selectedRegistry == reg.url,
+                      height: 30,
+                      horizontalPadding: 11,
+                      fontSize: 11.5,
+                      onTap: () => setState(() => _selectedRegistry = reg.url),
+                    ),
+                ],
               ],
-            ],
-            const Spacer(),
-            Container(
-              width: 224,
+            );
+            final searchBox = Container(
+              width: narrowBar ? double.infinity : 224,
               height: 34,
               padding: const EdgeInsets.symmetric(horizontal: 11),
               decoration: BoxDecoration(
@@ -279,8 +302,29 @@ class _PcPluginsViewState extends State<PcPluginsView> {
                   ),
                 ],
               ),
-            ),
-          ],
+            );
+            if (narrowBar) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  pills,
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: searchBox,
+                  ),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: pills),
+                const SizedBox(width: 12),
+                searchBox,
+              ],
+            );
+          },
         ),
 
         // Inline Registry Manager Drawer
@@ -460,7 +504,7 @@ class _PcPluginsViewState extends State<PcPluginsView> {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 360,
+                    maxCrossAxisExtent: 440,
                     mainAxisExtent: 152,
                     crossAxisSpacing: 14,
                     mainAxisSpacing: 14,
@@ -498,7 +542,7 @@ class _PcPluginsViewState extends State<PcPluginsView> {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 360,
+                    maxCrossAxisExtent: 440,
                     mainAxisExtent: 152,
                     crossAxisSpacing: 14,
                     mainAxisSpacing: 14,
@@ -658,61 +702,82 @@ class _DesktopPluginCard extends StatelessWidget {
           ),
           Row(
             children: [
-              Text(
-                sourceTag,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: ApplePalette.tertiaryLabel(context),
+              Flexible(
+                child: Text(
+                  sourceTag,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: ApplePalette.tertiaryLabel(context),
+                  ),
                 ),
               ),
-              const Spacer(),
-              if (onOpenPage != null) ...[
-                AppleGlassPillButton(
-                  key: ValueKey('pc_open_plugin_${manifest.id}'),
-                  icon: CupertinoIcons.arrow_up_right_square,
-                  label: '打开页面',
-                  accentFill: true,
-                  height: 28,
-                  horizontalPadding: 10,
-                  fontSize: 11.5,
-                  onTap: onOpenPage!,
+              const SizedBox(width: 8),
+              Flexible(
+                flex: 3,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (onOpenPage != null) ...[
+                          AppleGlassPillButton(
+                            key: ValueKey('pc_open_plugin_${manifest.id}'),
+                            icon: CupertinoIcons.arrow_up_right_square,
+                            label: '打开页面',
+                            accentFill: true,
+                            height: 28,
+                            horizontalPadding: 10,
+                            fontSize: 11.5,
+                            onTap: onOpenPage!,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (onToggle != null) ...[
+                          AppleGlassPillButton(
+                            label: enabled ? '已启用' : '已停用',
+                            accentFill: false,
+                            height: 28,
+                            horizontalPadding: 9,
+                            fontSize: 11.5,
+                            onTap: onToggle!,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (onUninstall != null)
+                          AppleGlassPillButton(
+                            label: '卸载',
+                            height: 28,
+                            horizontalPadding: 10,
+                            fontSize: 11.5,
+                            onTap: onUninstall!,
+                          ),
+                        if (onInstall != null)
+                          AppleGlassPillButton(
+                            label: busy
+                                ? '安装中…'
+                                : (hasUpdate
+                                    ? '更新'
+                                    : (installed ? '已安装' : '安装')),
+                            accentFill: !installed || hasUpdate,
+                            height: 28,
+                            horizontalPadding: 12,
+                            fontSize: 11.5,
+                            onTap: () {
+                              if (!busy && (!installed || hasUpdate)) {
+                                onInstall!();
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 6),
-              ],
-              if (onToggle != null) ...[
-                AppleGlassPillButton(
-                  label: enabled ? '已启用' : '已停用',
-                  accentFill: false,
-                  height: 28,
-                  horizontalPadding: 9,
-                  fontSize: 11.5,
-                  onTap: onToggle!,
-                ),
-                const SizedBox(width: 6),
-              ],
-              if (onUninstall != null)
-                AppleGlassPillButton(
-                  label: '卸载',
-                  height: 28,
-                  horizontalPadding: 10,
-                  fontSize: 11.5,
-                  onTap: onUninstall!,
-                ),
-              if (onInstall != null)
-                AppleGlassPillButton(
-                  label: busy
-                      ? '安装中…'
-                      : (hasUpdate
-                          ? '更新'
-                          : (installed ? '已安装' : '安装')),
-                  accentFill: !installed || hasUpdate,
-                  height: 28,
-                  horizontalPadding: 12,
-                  fontSize: 11.5,
-                  onTap: () {
-                    if (!busy && (!installed || hasUpdate)) onInstall!();
-                  },
-                ),
+              ),
             ],
           ),
         ],

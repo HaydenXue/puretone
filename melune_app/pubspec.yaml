@@ -1,7 +1,7 @@
 name: melune_v3
 description: "弥音 · MELUNE — Apple Music Liquid Glass Native Music Client"
 publish_to: 'none'
-version: 3.0.0-beta.9+315
+version: 3.0.0-beta.10+316
 
 environment:
   sdk: ^3.10.0

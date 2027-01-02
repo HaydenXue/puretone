@@ -166,171 +166,238 @@ class _PcSettingsViewState extends State<PcSettingsView> {
         ? _cat
         : (visibleIndices.isNotEmpty ? visibleIndices.first : 0);
 
-    return Column(
-      key: const ValueKey('pc_settings_view'),
-      children: [
-        // Top Header + Setting Search Input
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 14),
+    return LayoutBuilder(
+      builder: (context, settingsBox) {
+        final compactNav = settingsBox.maxWidth < 740;
+        final searchBox = Container(
+          width: compactNav ? double.infinity : 256,
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: dark ? const Color(0x16FFFFFF) : const Color(0x0E0B0D14),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: _searchFocus.hasFocus
+                  ? accent.withValues(alpha: 0.6)
+                  : ApplePalette.hairline(context),
+              width: 0.8,
+            ),
+          ),
           child: Row(
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '偏好设置',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.6,
-                      color: ApplePalette.label(context),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '外观质感 · 窗口热键 · 无损解码 · 桌面歌词 · 缓存与更新',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: ApplePalette.secondaryLabel(context),
-                    ),
-                  ),
-                ],
+              Icon(
+                CupertinoIcons.search,
+                size: 13.5,
+                color: ApplePalette.tertiaryLabel(context),
               ),
-              const Spacer(),
-              Container(
-                width: 256,
-                height: 34,
-                padding: const EdgeInsets.symmetric(horizontal: 11),
-                decoration: BoxDecoration(
-                  color: dark ? const Color(0x16FFFFFF) : const Color(0x0E0B0D14),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: _searchFocus.hasFocus
-                        ? accent.withValues(alpha: 0.6)
-                        : ApplePalette.hairline(context),
-                    width: 0.8,
-                  ),
-                ),
-                child: Row(
+              const SizedBox(width: 7),
+              Expanded(
+                child: Stack(
+                  alignment: Alignment.centerLeft,
                   children: [
-                    Icon(
-                      CupertinoIcons.search,
+                    if (_query.isEmpty)
+                      IgnorePointer(
+                        child: Text(
+                          '搜索设置项（音质 / 托盘 / 歌词）…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: ApplePalette.tertiaryLabel(context),
+                          ),
+                        ),
+                      ),
+                    EditableText(
+                      controller: _searchCtrl,
+                      focusNode: _searchFocus,
+                      style: DefaultTextStyle.of(context).style.copyWith(
+                        fontSize: 12,
+                        color: ApplePalette.label(context),
+                      ),
+                      cursorColor: accent,
+                      backgroundCursorColor: const Color(0x00000000),
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
+                  ],
+                ),
+              ),
+              if (_query.isNotEmpty)
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                    child: Icon(
+                      CupertinoIcons.xmark_circle_fill,
                       size: 13.5,
                       color: ApplePalette.tertiaryLabel(context),
                     ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          if (_query.isEmpty)
-                            IgnorePointer(
-                              child: Text(
-                                '搜索设置项（音质 / 托盘 / 歌词）…',
+                  ),
+                ),
+            ],
+          ),
+        );
+
+        final detailPane = ListView(
+          padding: EdgeInsets.fromLTRB(
+            compactNav ? 20 : 26,
+            18,
+            compactNav ? 20 : 28,
+            120,
+          ),
+          physics: const BouncingScrollPhysics(),
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: switch (activeCat) {
+                0 => _buildAppearancePane(context, app),
+                1 => _buildWindowShortcutsPane(context, app),
+                2 => _buildAudioQualityPane(context, app),
+                3 => _buildEffectsEqPane(context, app),
+                4 => _buildDesktopLyricsPane(context, app),
+                5 => _buildStoragePane(context, app),
+                _ => _buildAboutUpdatePane(context, app),
+              },
+            ),
+          ],
+        );
+
+        return Column(
+          key: const ValueKey('pc_settings_view'),
+          children: [
+            // Responsive Top Header + Setting Search Input
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                compactNav ? 20 : 28,
+                compactNav ? 18 : 22,
+                compactNav ? 20 : 28,
+                14,
+              ),
+              child: compactNav
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '偏好设置',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            color: ApplePalette.label(context),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        searchBox,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '偏好设置',
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.6,
+                                  color: ApplePalette.label(context),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '外观质感 · 窗口热键 · 无损解码 · 桌面歌词 · 缓存与更新',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 12.5,
+                                  color: ApplePalette.secondaryLabel(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        searchBox,
+                      ],
+                    ),
+            ),
+            const AppleHairline(),
+
+            // Narrow: horizontal scrollable category pill strip; Wide: macOS 2-column split!
+            if (compactNav) ...[
+              SizedBox(
+                key: const ValueKey('pc_settings_horizontal_cats'),
+                height: 46,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 7,
+                  ),
+                  itemCount: visibleIndices.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, idx) {
+                    final i = visibleIndices[idx];
+                    return AppleGlassPillButton(
+                      icon: _cats[i].icon,
+                      label: _cats[i].title,
+                      accentFill: activeCat == i,
+                      height: 32,
+                      horizontalPadding: 12,
+                      fontSize: 12,
+                      onTap: () => setState(() => _cat = i),
+                    );
+                  },
+                ),
+              ),
+              const AppleHairline(),
+              Expanded(child: detailPane),
+            ] else
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Left Category Rail
+                    SizedBox(
+                      width: 204,
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 12, 110),
+                        children: [
+                          for (final i in visibleIndices)
+                            _SettingsCategoryBtn(
+                              icon: _cats[i].icon,
+                              title: _cats[i].title,
+                              active: activeCat == i,
+                              onTap: () => setState(() => _cat = i),
+                            ),
+                          if (visibleIndices.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Text(
+                                '未找到匹配设置分类',
+                                style: TextStyle(
+                                  fontSize: 12.5,
                                   color: ApplePalette.tertiaryLabel(context),
                                 ),
                               ),
                             ),
-                          EditableText(
-                            controller: _searchCtrl,
-                            focusNode: _searchFocus,
-                            style: DefaultTextStyle.of(context).style.copyWith(
-                              fontSize: 12,
-                              color: ApplePalette.label(context),
-                            ),
-                            cursorColor: accent,
-                            backgroundCursorColor: const Color(0x00000000),
-                            onChanged: (v) => setState(() => _query = v),
-                          ),
                         ],
                       ),
                     ),
-                    if (_query.isNotEmpty)
-                      MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          onTap: () {
-                            _searchCtrl.clear();
-                            setState(() => _query = '');
-                          },
-                          child: Icon(
-                            CupertinoIcons.xmark_circle_fill,
-                            size: 13.5,
-                            color: ApplePalette.tertiaryLabel(context),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const AppleHairline(),
+                    Container(width: 0.75, color: ApplePalette.hairline(context)),
 
-        // Two-Column macOS Settings Body
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Left Category Rail
-              SizedBox(
-                width: 204,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 110),
-                  children: [
-                    for (final i in visibleIndices)
-                      _SettingsCategoryBtn(
-                        icon: _cats[i].icon,
-                        title: _cats[i].title,
-                        active: activeCat == i,
-                        onTap: () => setState(() => _cat = i),
-                      ),
-                    if (visibleIndices.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Text(
-                          '未找到匹配设置分类',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: ApplePalette.tertiaryLabel(context),
-                          ),
-                        ),
-                      ),
+                    // Right Detail Settings Pane
+                    Expanded(child: detailPane),
                   ],
                 ),
               ),
-              Container(width: 0.75, color: ApplePalette.hairline(context)),
-
-              // Right Detail Settings Pane
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(26, 18, 28, 120),
-                  physics: const BouncingScrollPhysics(),
-                  children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 760),
-                      child: switch (activeCat) {
-                        0 => _buildAppearancePane(context, app),
-                        1 => _buildWindowShortcutsPane(context, app),
-                        2 => _buildAudioQualityPane(context, app),
-                        3 => _buildEffectsEqPane(context, app),
-                        4 => _buildDesktopLyricsPane(context, app),
-                        5 => _buildStoragePane(context, app),
-                        _ => _buildAboutUpdatePane(context, app),
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 

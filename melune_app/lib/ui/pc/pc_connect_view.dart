@@ -123,98 +123,123 @@ class _PcConnectViewState extends State<PcConnectView> {
     return Column(
       key: const ValueKey('pc_connect_view'),
       children: [
-        // Top Header
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 14),
-          child: Row(
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        '弥音接力 2.0',
-                        style: TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.6,
-                          color: ApplePalette.label(context),
-                        ),
+        // Responsive Top Header (zero overflow on narrow windows)
+        LayoutBuilder(
+          builder: (_, box) {
+            final narrow = box.maxWidth < 740;
+            final titleBlock = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '弥音接力 2.0',
+                      style: TextStyle(
+                        fontSize: narrow ? 22 : 26,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.6,
+                        color: ApplePalette.label(context),
                       ),
-                      const SizedBox(width: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: (_svc.hostRunning
-                                  ? const Color(0xFF30D158)
-                                  : ApplePalette.tertiaryLabel(context))
-                              .withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6.5,
-                              height: 6.5,
-                              decoration: BoxDecoration(
-                                color: _svc.hostRunning
-                                    ? const Color(0xFF30D158)
-                                    : ApplePalette.tertiaryLabel(context),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _svc.hostRunning
-                                  ? '局域网服务在线 · ${_svc.hostIp}:${_svc.hostPort}'
-                                  : '接力服务未启动',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: _svc.hostRunning
-                                    ? const Color(0xFF30D158)
-                                    : ApplePalette.secondaryLabel(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '手机 / 平板 / 电脑 / TV 局域网扫码互控 · 同账号免密直连 · 无损 NAS 串流与 WebDAV 同步',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: ApplePalette.secondaryLabel(context),
                     ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (_svc.hostRunning
+                                ? const Color(0xFF30D158)
+                                : ApplePalette.tertiaryLabel(context))
+                            .withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6.5,
+                            height: 6.5,
+                            decoration: BoxDecoration(
+                              color: _svc.hostRunning
+                                  ? const Color(0xFF30D158)
+                                  : ApplePalette.tertiaryLabel(context),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _svc.hostRunning
+                                ? '局域网服务在线 · ${_svc.hostIp}:${_svc.hostPort}'
+                                : '接力服务未启动',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _svc.hostRunning
+                                  ? const Color(0xFF30D158)
+                                  : ApplePalette.secondaryLabel(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '手机 / 平板 / 电脑 / TV 局域网扫码互控 · 同账号免密直连 · 无损 NAS 串流与 WebDAV 同步',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: ApplePalette.secondaryLabel(context),
                   ),
-                ],
+                ),
+              ],
+            );
+            final fwBtn = AppleGlassPillButton(
+              icon: CupertinoIcons.shield_lefthalf_fill,
+              label: '一键放行 Windows 防火墙',
+              height: 34,
+              horizontalPadding: 13,
+              fontSize: 12,
+              onTap: () async {
+                final ok =
+                    await DesktopWindowBridge.instance.allowConnectFirewall();
+                app.showToast(
+                  ok
+                      ? '已请求放行弥音局域网端口（UDP 43827 / TCP）'
+                      : '当前环境无需或未能自动添加防火墙规则',
+                );
+              },
+            );
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                narrow ? 20 : 28,
+                narrow ? 18 : 22,
+                narrow ? 20 : 28,
+                14,
               ),
-              const Spacer(),
-              AppleGlassPillButton(
-                icon: CupertinoIcons.shield_lefthalf_fill,
-                label: '一键放行 Windows 防火墙',
-                height: 34,
-                horizontalPadding: 13,
-                fontSize: 12,
-                onTap: () async {
-                  final ok =
-                      await DesktopWindowBridge.instance.allowConnectFirewall();
-                  app.showToast(
-                    ok
-                        ? '已请求放行弥音局域网端口（UDP 43827 / TCP）'
-                        : '当前环境无需或未能自动添加防火墙规则',
-                  );
-                },
-              ),
-            ],
-          ),
+              child: narrow
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        titleBlock,
+                        const SizedBox(height: 10),
+                        fwBtn,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: titleBlock),
+                        const SizedBox(width: 14),
+                        fwBtn,
+                      ],
+                    ),
+            );
+          },
         ),
         const AppleHairline(),
 

@@ -924,6 +924,12 @@ class MeluneNativeSystem {
     } catch (_) {}
   }
 
+  Future<void> setImmersiveSystemBars(bool hidden) async {
+    try {
+      await _channel.invokeMethod('setImmersiveSystemBars', {'hidden': hidden});
+    } catch (_) {}
+  }
+
   Future<({bool ok, String message})> saveImageToGallery({
     required String url,
     required String title,

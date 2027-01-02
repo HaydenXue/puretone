@@ -84,6 +84,7 @@ class MeluneAppState extends ChangeNotifier {
     'builtin:replay',
   ];
   Set<String> hiddenHomeShortcuts = <String>{};
+  String homeShortcutsLayout = 'horizontal'; // 'horizontal' | 'grid'
   String updateChannel = 'beta'; // 'stable' | 'beta'
   String updateMirrorMode = 'auto'; // 'auto' | 'direct'
   bool autoCheckUpdate = true;
@@ -1059,6 +1060,8 @@ class MeluneAppState extends ChangeNotifier {
       if (savedHidden != null) {
         hiddenHomeShortcuts = savedHidden.toSet();
       }
+      final savedLayout = prefs.getString('v3.homeShortcutsLayout');
+      homeShortcutsLayout = savedLayout == 'grid' ? 'grid' : 'horizontal';
       updateChannel = prefs.getString('v3.updateChannel') ?? 'beta';
       updateMirrorMode = prefs.getString('v3.updateMirrorMode') ?? 'auto';
       autoCheckUpdate = prefs.getBool('v3.autoCheckUpdate') ?? true;
@@ -2137,6 +2140,15 @@ class MeluneAppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setHomeShortcutsLayout(String mode) {
+    final normalized = mode == 'grid' ? 'grid' : 'horizontal';
+    if (homeShortcutsLayout == normalized) return;
+    homeShortcutsLayout = normalized;
+    if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
+    _savePref((p) => p.setString('v3.homeShortcutsLayout', normalized));
+    notifyListeners();
+  }
+
   void resetHomeShortcuts() {
     homeShortcutOrder = const [
       'builtin:connect',
@@ -2145,10 +2157,12 @@ class MeluneAppState extends ChangeNotifier {
       'builtin:replay',
     ];
     hiddenHomeShortcuts = <String>{};
+    homeShortcutsLayout = 'horizontal';
     if (hapticsEnabled) MeluneNativeSystem.instance.haptic('selection');
     _savePref((p) async {
       await p.remove('v3.homeShortcutOrder');
       await p.remove('v3.homeShortcutHidden');
+      await p.remove('v3.homeShortcutsLayout');
     });
     notifyListeners();
   }

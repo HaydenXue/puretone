@@ -62,7 +62,7 @@ class OtaUpdateService {
   OtaUpdateService._();
   static final OtaUpdateService instance = OtaUpdateService._();
 
-  static const String currentVersion = '3.0.0-beta.9';
+  static const String currentVersion = '3.0.0-beta.10';
   static const String repoOwner = 'HaydenXue';
   static const String repoName = 'puretone';
   static const String repoSlug = '$repoOwner/$repoName';

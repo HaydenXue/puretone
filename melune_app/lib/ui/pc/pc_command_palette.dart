@@ -48,9 +48,22 @@ class PcCommandPaletteOverlay extends StatefulWidget {
       _PcCommandPaletteOverlayState();
 }
 
-class _PcCommandPaletteOverlayState extends State<PcCommandPaletteOverlay> {
+class _PcCommandPaletteOverlayState extends State<PcCommandPaletteOverlay>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _ctrl = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
+  late final AnimationController _revealCtrl = AnimationController(
+    vsync: this,
+    duration: PcPrismMotion.popover,
+  )..forward();
+  late final Animation<double> _revealCurve = CurvedAnimation(
+    parent: _revealCtrl,
+    curve: PcPrismMotion.springPop,
+  );
+  late final Animation<double> _revealScale = Tween<double>(
+    begin: 0.96,
+    end: 1.0,
+  ).animate(_revealCurve);
   String _query = '';
   int _selected = 0;
 
@@ -64,6 +77,7 @@ class _PcCommandPaletteOverlayState extends State<PcCommandPaletteOverlay> {
 
   @override
   void dispose() {
+    _revealCtrl.dispose();
     _ctrl.dispose();
     _inputFocus.dispose();
     super.dispose();
@@ -298,21 +312,11 @@ class _PcCommandPaletteOverlayState extends State<PcCommandPaletteOverlay> {
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 590, maxHeight: 490),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0.0, end: 1.0),
-                duration: PcPrismMotion.popover,
-                curve: PcPrismMotion.springPop,
-                builder: (_, t, body) => Opacity(
-                  opacity: t.clamp(0.0, 1.0),
-                  child: Transform.translate(
-                    offset: Offset(0, (1.0 - t) * -10.0),
-                    child: Transform.scale(
-                      scale: 0.96 + 0.04 * t,
-                      child: body,
-                    ),
-                  ),
-                ),
-                child: Focus(
+              child: FadeTransition(
+                opacity: _revealCurve,
+                child: ScaleTransition(
+                  scale: _revealScale,
+                  child: Focus(
                   onKeyEvent: (_, ev) {
                     if (ev is! KeyDownEvent && ev is! KeyRepeatEvent) {
                       return KeyEventResult.ignored;
@@ -354,9 +358,9 @@ class _PcCommandPaletteOverlayState extends State<PcCommandPaletteOverlay> {
                     shadows: [
                       BoxShadow(
                         color: const Color(0xFF000000)
-                            .withValues(alpha: dark ? 0.56 : 0.20),
-                        blurRadius: 42,
-                        offset: const Offset(0, 18),
+                            .withValues(alpha: dark ? 0.44 : 0.16),
+                        blurRadius: 22,
+                        offset: const Offset(0, 12),
                       ),
                     ],
                     child: Column(
@@ -576,6 +580,7 @@ class _PcCommandPaletteOverlayState extends State<PcCommandPaletteOverlay> {
                       ],
                     ),
                   ),
+                ),
                 ),
               ),
             ),

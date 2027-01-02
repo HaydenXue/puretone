@@ -104,16 +104,17 @@ class _PcReplayViewState extends State<PcReplayView> {
       padding: const EdgeInsets.fromLTRB(28, 22, 28, 120),
       physics: const BouncingScrollPhysics(),
       children: [
-        // Page Header
-        Row(
-          children: [
-            Column(
+        // Responsive Page Header (zero overflow on narrow PC windows)
+        LayoutBuilder(
+          builder: (_, box) {
+            final narrow = box.maxWidth < 680;
+            final headerInfo = Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'Replay · 听歌档案',
                   style: TextStyle(
-                    fontSize: 26,
+                    fontSize: narrow ? 22 : 26,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.6,
                     color: ApplePalette.label(context),
@@ -122,33 +123,52 @@ class _PcReplayViewState extends State<PcReplayView> {
                 const SizedBox(height: 2),
                 Text(
                   '按秒真实记录的本机聆听统计、账号权益总览与年度热敏小票',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
                     color: ApplePalette.secondaryLabel(context),
                   ),
                 ),
               ],
-            ),
-            const Spacer(),
-            AppleGlassPillButton(
-              icon: CupertinoIcons.refresh,
-              label: _refreshing ? '同步中…' : '刷新档案',
-              height: 34,
-              horizontalPadding: 13,
-              fontSize: 12,
-              onTap: () => unawaited(_refreshProfile(app)),
-            ),
-            const SizedBox(width: 8),
-            AppleGlassPillButton(
-              icon: CupertinoIcons.person_crop_circle_badge_plus,
-              label: acc != null ? '切换 / 添加账号' : '登录酷狗账号',
-              accentFill: acc == null,
-              height: 34,
-              horizontalPadding: 14,
-              fontSize: 12,
-              onTap: () => showPcLoginDialog(context),
-            ),
-          ],
+            );
+            final actionWrap = Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                AppleGlassPillButton(
+                  icon: CupertinoIcons.refresh,
+                  label: _refreshing ? '同步中…' : '刷新档案',
+                  height: 34,
+                  horizontalPadding: 13,
+                  fontSize: 12,
+                  onTap: () => unawaited(_refreshProfile(app)),
+                ),
+                AppleGlassPillButton(
+                  icon: CupertinoIcons.person_crop_circle_badge_plus,
+                  label: acc != null ? '切换 / 添加账号' : '登录酷狗账号',
+                  accentFill: acc == null,
+                  height: 34,
+                  horizontalPadding: 14,
+                  fontSize: 12,
+                  onTap: () => showPcLoginDialog(context),
+                ),
+              ],
+            );
+            if (narrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [headerInfo, const SizedBox(height: 10), actionWrap],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: headerInfo),
+                const SizedBox(width: 14),
+                actionWrap,
+              ],
+            );
+          },
         ),
         const SizedBox(height: 18),
 
@@ -156,49 +176,72 @@ class _PcReplayViewState extends State<PcReplayView> {
         _buildAccountBanner(context, app, acc, dark, accent),
         const SizedBox(height: 16),
 
-        // 4-Column Horizontal KPI Strip
-        Row(
-          children: [
-            Expanded(
-              child: _KpiTile(
+        // Responsive 4-Column / 2x2 KPI Strip
+        LayoutBuilder(
+          builder: (_, box) {
+            final kpis = [
+              _KpiTile(
                 icon: CupertinoIcons.flame_fill,
                 tint: const Color(0xFFFF6B4A),
                 label: '今日聆听',
                 value: _formatMinutes(app.todayListenSeconds),
                 footnote: '端侧按秒精确统计',
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _KpiTile(
+              _KpiTile(
                 icon: CupertinoIcons.clock_fill,
                 tint: const Color(0xFF0A84FF),
                 label: '本机累计聆听',
                 value: _formatMinutes(app.totalListenSeconds),
                 footnote: '共播放 ${app.totalPlayCount} 曲次',
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _KpiTile(
+              _KpiTile(
                 icon: CupertinoIcons.heart_fill,
                 tint: const Color(0xFFFF375F),
                 label: '红心珍藏',
                 value: '${app.favoriteSongCount} 首',
                 footnote: '${app.userPlaylists.length} 个云端歌单',
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _KpiTile(
+              _KpiTile(
                 icon: CupertinoIcons.music_mic,
                 tint: const Color(0xFFBF5AF2),
                 label: '本命循环歌手',
                 value: app.favoriteArtistName,
                 footnote: '基于单曲累计播放',
               ),
-            ),
-          ],
+            ];
+            if (box.maxWidth < 820) {
+              return Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: kpis[0]),
+                      const SizedBox(width: 12),
+                      Expanded(child: kpis[1]),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: kpis[2]),
+                      const SizedBox(width: 12),
+                      Expanded(child: kpis[3]),
+                    ],
+                  ),
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: kpis[0]),
+                const SizedBox(width: 12),
+                Expanded(child: kpis[1]),
+                const SizedBox(width: 12),
+                Expanded(child: kpis[2]),
+                const SizedBox(width: 12),
+                Expanded(child: kpis[3]),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 18),
 
