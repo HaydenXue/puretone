@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>melune plugin sandbox</title>
+</head>
+<body>
+<script>
+/*
+ * 弥音 v3 插件沙箱（melune-ext/v1）
+ * 宿主是 ArkTS（MelunePluginRuntime），这里只做三件事：
+ *  1) 给每个插件建一个独立作用域的 ctx（storage/http/ui/player/kugou/localPlaylists/host）
+ *  2) ctx 的异步能力全部经 melunePlugin 代理转给 ArkTS（再转发 Dart 的 hostBridgeCall）
+ *  3) 把插件注册的东西（panel / audioResolver / searchProvider / workspace / lyrics）留在本页，
+ *     宿主需要时用 window.__ph* 入口回调
+ */
+(function () {
+  var PLUGINS = {};
+  var PENDING = {};
+  var SEQ = 0;
+  var SNAPSHOT = {};
+
+  function nextToken(prefix) {
+    SEQ = SEQ + 1;
+    return prefix + SEQ;
+  }
+
+  function safeParse(raw, fallback) {
+    if (raw === null || raw === undefined || raw === '') return fallback;
+    if (typeof raw !== 'string') return raw;
+    try { return JSON.parse(raw); } catch (e) { return fallback; }
+  }
+
+  function utf8FromB64(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (typeof TextDecoder !== 'undefined') {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+    return decodeURIComponent(escape(bin));
+  }
+
+  function state(pid) {
+    if (!PLUGINS[pid]) PLUGINS[pid] = { pid: pid };
+    return PLUGINS[pid];
+  }
+
+  /* ---------- 宿主事件回灌：ArkTS 侧统一走 window.__phEvent(json) ---------- */
+  window.__phEvent = function (payload) {
+    if (!payload || !payload.kind) return;
+    var token = payload.token;
+    var cb = token ? PENDING[token] : null;
+    if (payload.kind === 'snapshot') {
+      SNAPSHOT = payload.data || {};
+      return;
+    }
+    if (cb) {
+      delete PENDING[token];
+      try { cb(payload); } catch (e) { /* 插件自身异常不拖垮宿主 */ }
+    }
+  };
+
+  window.__phSetSnapshot = function (snap) {
+    SNAPSHOT = snap || {};
+  };
+
+  /* ---------- 基础桥：一次调用一个 token ---------- */
+  function hostCall(pid, method, args) {
+    return new Promise(function (resolve, reject) {
+      var token = nextToken('h');
+      PENDING[token] = function (p) {
+        if (p.ok === false) { reject(new Error(p.error || 'host call failed')); return; }
+        resolve(safeParse(p.data, null));
+      };
+      try {
+        melunePlugin.hostCall(token, pid, String(method), JSON.stringify(args === undefined ? {} : args));
+      } catch (e) {
+        delete PENDING[token];
+        reject(new Error('bridge unavailable: ' + e));
+      }
+    });
+  }
+
+  function httpRequest(pid, opts) {
+    return new Promise(function (resolve, reject) {
+      var token = nextToken('x');
+      var o = opts || {};
+      PENDING[token] = function (p) {
+        if (p.error) { reject(new Error(String(p.error))); return; }
+        resolve({
+          status: Number(p.status) || 0,
+          body: p.body === undefined ? '' : p.body,
+          headers: safeParse(p.headers, {})
+        });
+      };
+      try {
+        melunePlugin.http(
+          token,
+          pid,
+          String(o.url || ''),
+          String(o.method || 'GET').toUpperCase(),
+          JSON.stringify(o.headers || {}),
+          o.body === undefined || o.body === null ? '' : String(o.body),
+          Number(o.timeout || o.timeoutMs || 15000)
+        );
+      } catch (e) {
+        delete PENDING[token];
+        reject(new Error('http bridge unavailable: ' + e));
+      }
+    });
+  }
+
+  function storageGet(pid, key) {
+    return new Promise(function (resolve) {
+      var token = nextToken('g');
+      PENDING[token] = function (p) { resolve(safeParse(p.data, null)); };
+      try { melunePlugin.storageGet(token, pid, String(key)); } catch (e) { delete PENDING[token]; resolve(null); }
+    });
+  }
+
+  function storageSet(pid, key, valueJson) {
+    try { melunePlugin.storageSet(pid, String(key), valueJson); } catch (e) { /* ignore */ }
+    return Promise.resolve(true);
+  }
+
+  function storageKeys(pid) {
+    return new Promise(function (resolve) {
+      var token = nextToken('k');
+      PENDING[token] = function (p) { resolve(safeParse(p.data, []) || []); };
+      try { melunePlugin.storageKeys(token, pid); } catch (e) { delete PENDING[token]; resolve([]); }
+    });
+  }
+
+  /* ---------- ctx 工厂 ---------- */
+  function makeCtx(pid) {
+    var st = state(pid);
+    var snap = function () { return SNAPSHOT || {}; };
+
+    var ctx = {
+      pluginId: pid,
+      version: 'melune-ext/v1',
+
+      log: function () {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) parts.push(String(arguments[i]));
+        try { melunePlugin.log(pid, 'info', parts.join(' ')); } catch (e) { }
+      },
+      warn: function () {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) parts.push(String(arguments[i]));
+        try { melunePlugin.log(pid, 'warn', parts.join(' ')); } catch (e) { }
+      },
+
+      storage: {
+        get: function (key, fallback) {
+          return storageGet(pid, key).then(function (v) {
+            return v === null || v === undefined ? (fallback === undefined ? null : fallback) : v;
+          });
+        },
+        set: function (key, value) { return storageSet(pid, key, JSON.stringify(value === undefined ? null : value)); },
+        remove: function (key) { return storageSet(pid, key, 'null'); },
+        keys: function () { return storageKeys(pid); }
+      },
+
+      http: {
+        request: function (opts) { return httpRequest(pid, opts); },
+        get: function (url, headers) { return httpRequest(pid, { url: url, method: 'GET', headers: headers || {} }); },
+        postJson: function (url, body, headers) {
+          var h = Object.assign({ 'Content-Type': 'application/json' }, headers || {});
+          return httpRequest(pid, { url: url, method: 'POST', headers: h, body: JSON.stringify(body === undefined ? {} : body) });
+        }
+      },
+
+      ui: {
+        toast: function (msg, ms) { return hostCall(pid, 'showToast', { message: String(msg === undefined ? '' : msg), durationMs: Number(ms) || 0 }); },
+        haptic: function (style) { return hostCall(pid, 'haptic', { style: String(style || 'light') }); },
+        copy: function (text) { return hostCall(pid, 'ui.copy', { text: String(text === undefined ? '' : text) }); },
+        refreshPanel: function () { return hostCall(pid, 'ui.refreshPanel', {}); },
+        openPanel: function (target) { return hostCall(pid, 'ui.openPanel', { pluginId: target ? String(target) : pid }); },
+        openPlaylist: function (payload) { return hostCall(pid, 'ui.openPlaylist', payload || {}); },
+        openHostWorkbench: function (target) { return hostCall(pid, 'ui.openHostWorkbench', { target: String(target || '') }); },
+        setBadge: function (badge) { return hostCall(pid, 'setBadge', { badge: badge }); }
+      },
+
+      player: {
+        playTracks: function (list, index) { return hostCall(pid, 'player.playTracks', { songs: list || [], index: Number(index) || 0 }); },
+        pause: function () { return hostCall(pid, 'player.pause', {}); },
+        getCurrentTrack: function () { return snap().track || null; },
+        isPlaying: function () { return snap().isPlaying === true; },
+        favoriteTrack: function (song) { return hostCall(pid, 'player.favoriteTrack', { song: song || {} }); },
+        setArtworkOverride: function (url) { return hostCall(pid, 'player.setArtworkOverride', { url: String(url || '') }); }
+      },
+
+      kugou: {
+        getActiveAccount: function () { return snap().account || null; },
+        listAccounts: function () { return snap().accounts || []; },
+        isLoggedIn: function () { return !!snap().account; },
+        callRoute: function (route, params) { return hostCall(pid, 'kugou.callRoute', { route: String(route || ''), params: params || {} }); },
+        searchSongs: function (keyword, page, pageSize) {
+          return hostCall(pid, 'kugou.searchSongs', { keyword: String(keyword || ''), page: Number(page) || 1, pagesize: Number(pageSize) || 15 });
+        },
+        getSongUrl: function (song, quality) { return hostCall(pid, 'kugou.getSongUrl', { song: song || {}, quality: String(quality || '128k') }); },
+        resolveTrackDownload: function (song, quality) { return hostCall(pid, 'kugou.resolveTrackDownload', { song: song || {}, quality: String(quality || '128k') }); },
+        fetchFormattedLyrics: function (song) { return hostCall(pid, 'kugou.fetchFormattedLyrics', { song: song || {} }); },
+        listUserPlaylists: function () { return hostCall(pid, 'kugou.listUserPlaylists', {}); },
+        createPlaylist: function (name, isPrivate) { return hostCall(pid, 'kugou.createPlaylist', { name: String(name || ''), isPrivate: isPrivate === true }); },
+        addTracksToPlaylist: function (listId, songs) { return hostCall(pid, 'kugou.addTracksToPlaylist', { listId: listId, songs: songs || [] }); },
+        getPlaylistTracks: function (payload) { return hostCall(pid, 'kugou.getPlaylistTracks', payload || {}); },
+        refreshAccount: function () { return hostCall(pid, 'kugou.refreshAccount', {}); },
+        refreshPlaylists: function () { return hostCall(pid, 'kugou.refreshPlaylists', {}); }
+      },
+
+      crypto: {
+        md5Hex: function (text) { return hostCall(pid, 'crypto.md5Hex', { text: String(text === undefined ? '' : text) }); },
+        sha256Hex: function (text) { return hostCall(pid, 'crypto.sha256Hex', { text: String(text === undefined ? '' : text) }); }
+      },
+
+      audio: {
+        // 鸿蒙 AVPlayer 侧暂时没有可用的 10 段均衡通道，这里明确回不支持让插件自己降级
+        getEqState: function () { return Promise.resolve(null); },
+        setEqBands: function () { return Promise.resolve(false); },
+        resetEq: function () { return Promise.resolve(false); },
+        isSupported: function () { return false; }
+      },
+
+      localPlaylists: {
+        list: function () { return hostCall(pid, 'localPlaylists.list', {}); },
+        create: function (name, options) { return hostCall(pid, 'localPlaylists.create', { name: String(name || ''), options: options || {} }); },
+        addTracks: function (id, tracks) { return hostCall(pid, 'localPlaylists.addTracks', { id: id, tracks: tracks || [] }); },
+        removeTrack: function (id, trackIndex) { return hostCall(pid, 'localPlaylists.removeTrack', { id: id, trackIndex: trackIndex }); },
+        getTracks: function (id) { return hostCall(pid, 'localPlaylists.getTracks', { id: id }); }
+      },
+
+      media: {
+        checkPermission: function () { return hostCall(pid, 'media.checkPermission', {}); },
+        requestPermission: function () { return hostCall(pid, 'media.requestPermission', {}); },
+        pickFolder: function () { return hostCall(pid, 'media.pickFolder', {}); },
+        openFolder: function (path) { return hostCall(pid, 'media.openFolder', { path: String(path || '') }); },
+        scanLocalAudio: function (payload) { return hostCall(pid, 'media.scanLocalAudio', payload || {}); },
+        downloadAudioFile: function (payload) { return hostCall(pid, 'media.downloadAudioFile', payload || {}); },
+        cancelAudioDownload: function (taskId) { return hostCall(pid, 'media.cancelAudioDownload', { taskId: String(taskId || '') }); }
+      },
+
+      host: {
+        call: function (method, args) { return hostCall(pid, String(method || ''), args || {}); },
+        snapshot: function () { return snap(); }
+      },
+
+      /* ---- 能力注册：宿主记下来，需要时回调 ---- */
+      registerPanel: function (def) { st.panel = def; },
+      registerAudioResolver: function (def) { st.audioResolver = def; },
+      registerSearchProvider: function (def) { st.searchProvider = def; },
+      registerSourceWorkspaceProvider: function (def) { st.workspace = def; },
+      registerLyricProvider: function (def) { st.lyricProvider = def; },
+      registerLyricFilter: function (def) { st.lyricFilter = def; },
+      registerMediaDownloader: function (def) { st.mediaDownloader = def; },
+      registerLandscapeStage: function (def) { st.landscapeStage = def; },
+      registerLyricStyle: function (def) { st.lyricStyle = def; },
+      registerDeviceConnect: function (def) { st.deviceConnect = def; },
+      registerListenTogether: function (def) { st.listenTogether = def; },
+      registerAudioEffect: function (def) { st.audioEffect = def; },
+      registerLaunchHook: function (fn) { st.launchHook = fn; }
+    };
+
+    return ctx;
+  }
+
+  /* ---------- 加载 / 卸载 ---------- */
+  window.__phLoad = function (pid, b64code, callId) {
+    var finish = function (obj) {
+      try { melunePlugin.result(callId, JSON.stringify(obj)); } catch (e) { }
+    };
+    try {
+      var st = state(pid);
+      st.panel = null; st.audioResolver = null; st.searchProvider = null; st.workspace = null;
+      st.lyricProvider = null; st.lyricFilter = null; st.mediaDownloader = null;
+      st.landscapeStage = null; st.lyricStyle = null; st.deviceConnect = null;
+      st.listenTogether = null; st.audioEffect = null; st.launchHook = null;
+
+      var code = utf8FromB64(b64code);
+      var module = { exports: {} };
+      var defineMelunePlugin = function (def) { return def; };
+      var ctx = makeCtx(pid);
+      var runner = new Function(
+        'module', 'exports', 'defineMelunePlugin', 'ctx', 'console',
+        'window', 'document', 'globalThis', 'require', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+        '"use strict";\n' + code + '\n;return module.exports;'
+      );
+      var exported = runner(module, module.exports, defineMelunePlugin, ctx, console,
+        window, undefined, globalThis, undefined, setTimeout, clearTimeout, setInterval, clearInterval);
+      var def = exported && (exported.setup ? exported : (exported.default || null));
+      if (!def && module.exports && module.exports.setup) def = module.exports;
+      st.def = def;
+
+      var buildMeta = function () {
+        var badge = null;
+        if (st.panel && typeof st.panel.getBadge === 'function') {
+          try { badge = st.panel.getBadge(); } catch (e) { badge = null; }
+        }
+        var providers = [];
+        if (st.searchProvider) {
+          providers.push({
+            id: String(st.searchProvider.id || pid),
+            label: String(st.searchProvider.label || st.searchProvider.name || '插件音源'),
+            placeholder: String(st.searchProvider.placeholder || ''),
+            surface: String(st.searchProvider.surface || 'search')
+          });
+        }
+        var stages = [];
+        if (st.landscapeStage) {
+          var arr = Array.isArray(st.landscapeStage) ? st.landscapeStage : [st.landscapeStage];
+          for (var i = 0; i < arr.length; i++) stages.push(arr[i]);
+        }
+        return {
+          loaded: true,
+          hasPanel: !!st.panel,
+          hasAudioResolver: !!st.audioResolver,
+          hasSearchProvider: !!st.searchProvider,
+          hasSourceWorkspace: !!st.workspace,
+          hasLyricProvider: !!st.lyricProvider,
+          hasLyricFilter: !!st.lyricFilter,
+          hasMediaDownloader: !!st.mediaDownloader,
+          hasLandscapeStage: stages.length > 0,
+          hasLyricStyle: !!st.lyricStyle,
+          hasDeviceConnect: !!st.deviceConnect,
+          hasListenTogether: !!st.listenTogether,
+          hasAudioEffect: !!st.audioEffect,
+          hasLaunchHook: typeof st.launchHook === 'function',
+          badge: badge,
+          searchProviders: providers,
+          landscapeStages: stages
+        };
+      };
+
+      if (def && typeof def.setup === 'function') {
+        Promise.resolve(def.setup(ctx)).then(function () {
+          finish(buildMeta());
+        }).catch(function (e) {
+          finish({ loaded: false, error: String((e && e.message) || e) });
+        });
+      } else {
+        finish(buildMeta());
+      }
+    } catch (e) {
+      finish({ loaded: false, error: String((e && e.message) || e) });
+    }
+  };
+
+  window.__phUnload = function (pid) {
+    try { delete PLUGINS[pid]; } catch (e) { PLUGINS[pid] = undefined; }
+  };
+
+  window.__phRunLaunchHooks = function () {
+    Object.keys(PLUGINS).forEach(function (pid) {
+      var st = PLUGINS[pid];
+      if (!st || typeof st.launchHook !== 'function') return;
+      try { Promise.resolve(st.launchHook({ pluginId: pid })).catch(function () { }); } catch (e) { }
+    });
+  };
+
+  /* ---------- 取址 ---------- */
+  window.__phResolveAudio = function (pid, songJson, quality, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    if (!st || !st.audioResolver) { finish(null); return; }
+    var ar = st.audioResolver;
+    var fn = ar.resolve || ar.resolveTrack || ar.resolveAudio || ar.getUrl || ar.getTrackUrl;
+    if (typeof fn !== 'function') { finish(null); return; }
+    var song = safeParse(songJson, {});
+    Promise.resolve(fn.call(ar, song, String(quality || '128k'))).then(function (res) {
+      if (res && typeof res === 'string') { finish({ url: res }); return; }
+      finish(res);
+    }).catch(function (e) { finish({ error: String((e && e.message) || e) }); });
+  };
+
+  window.__phResolveCandidate = function (pid, candidateJson, quality, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var ar = st && st.audioResolver;
+    if (!ar) { finish(null); return; }
+    var fn = ar.resolveCandidate || ar.resolve || ar.resolveTrack;
+    if (typeof fn !== 'function') { finish(null); return; }
+    var candidate = safeParse(candidateJson, {});
+    Promise.resolve(fn.call(ar, candidate, String(quality || '128k'))).then(function (res) {
+      if (res && typeof res === 'string') { finish({ url: res }); return; }
+      finish(res);
+    }).catch(function (e) { finish({ error: String((e && e.message) || e) }); });
+  };
+
+  window.__phSearchCandidates = function (pid, songJson, quality, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var ar = st && st.audioResolver;
+    if (!ar) { finish({ candidates: [] }); return; }
+    var fn = ar.search || ar.candidates || ar.listCandidates;
+    if (typeof fn !== 'function') { finish({ candidates: [] }); return; }
+    var song = safeParse(songJson, {});
+    Promise.resolve(fn.call(ar, song, String(quality || '128k'))).then(function (res) {
+      var list = Array.isArray(res) ? res : (res && Array.isArray(res.candidates) ? res.candidates : []);
+      finish({ candidates: list });
+    }).catch(function () { finish({ candidates: [] }); });
+  };
+
+  /* ---------- 搜索 ---------- */
+  window.__phSearchTracks = function (pid, query, page, pageSize, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var sp = st && st.searchProvider;
+    if (!sp) { finish({ songs: [] }); return; }
+    var fn = sp.search || sp.searchTracks || sp.query;
+    if (typeof fn !== 'function') { finish({ songs: [] }); return; }
+    Promise.resolve(fn.call(sp, String(query || ''), Number(page) || 1, Number(pageSize) || 25)).then(function (res) {
+      var list = Array.isArray(res) ? res : (res && Array.isArray(res.songs) ? res.songs : []);
+      finish({ songs: list });
+    }).catch(function (e) { finish({ songs: [], error: String((e && e.message) || e) }); });
+  };
+
+  /* ---------- 歌词 ---------- */
+  window.__phProvideLyric = function (pid, songJson, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var lp = st && st.lyricProvider;
+    if (!lp) { finish(null); return; }
+    var fn = lp.getLyric || lp.provide || lp.fetch || lp.get;
+    if (typeof fn !== 'function') { finish(null); return; }
+    Promise.resolve(fn.call(lp, safeParse(songJson, {}))).then(function (res) {
+      if (typeof res === 'string') { finish({ lyric: res, sourceLabel: lp.label || '插件歌词' }); return; }
+      finish(res);
+    }).catch(function () { finish(null); });
+  };
+
+  window.__phFilterLyric = function (pid, songJson, lyricsJson, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var lf = st && st.lyricFilter;
+    if (!lf) { finish(null); return; }
+    var fn = lf.filter || lf.process || lf.apply;
+    if (typeof fn !== 'function') { finish(null); return; }
+    Promise.resolve(fn.call(lf, safeParse(songJson, {}), safeParse(lyricsJson, {}))).then(function (res) {
+      finish(res);
+    }).catch(function () { finish(null); });
+  };
+
+  /* ---------- 面板 ---------- */
+  window.__phRenderPanel = function (pid, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var p = st && st.panel;
+    if (!p) { finish(null); return; }
+    var out = { title: String(p.title || ''), sections: [] };
+    if (typeof p.getBadge === 'function') {
+      try { out.badge = p.getBadge(); } catch (e) { }
+    }
+    var render = p.render || p.renderPanel || p.build;
+    if (typeof render !== 'function') { finish(out); return; }
+    Promise.resolve(render.call(p)).then(function (body) {
+      if (Array.isArray(body)) {
+        out.sections = body;
+      } else if (body && typeof body === 'object') {
+        if (Array.isArray(body.sections)) out.sections = body.sections;
+        else if (Array.isArray(body.blocks)) out.sections = [{ blocks: body.blocks }];
+        if (body.title) out.title = String(body.title);
+        if (body.badge) out.badge = body.badge;
+      }
+      finish(out);
+    }).catch(function (e) {
+      out.error = String((e && e.message) || e);
+      finish(out);
+    });
+  };
+
+  window.__phPanelAction = function (pid, action, payloadJson, callId) {
+    var finish = function (v) { try { melunePlugin.result(callId, JSON.stringify(v === undefined ? null : v)); } catch (e) { } };
+    var st = PLUGINS[pid];
+    var p = st && st.panel;
+    if (!p) { finish(null); return; }
+    var fn = p.onAction || p.handleAction || p.action || p.onPanelAction;
+    if (typeof fn !== 'function') { finish(null); return; }
+    Promise.resolve(fn.call(p, String(action || ''), safeParse(payloadJson, {}))).then(function () {
+      finish(null);
+    }).catch(function (e) { finish({ error: String((e && e.message) || e) }); });
+  };
+
+  window.__melunePluginSandbox = { ready: true, bootedAt: Date.now() };
+})();
+</script>
+</body>
+</html>

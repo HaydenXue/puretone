@@ -1,0 +1,59 @@
+{
+  "app": {
+    "signingConfigs": [
+    {
+      "name": "default",
+      "type": "HarmonyOS",
+      "material": {
+        "certpath": "C:\\Users\\nx572\\.ohos\\config\\default_melune-harmony_vvySpUzhpuGetNIzFP_cCXgZhmsRY7fmAph3iVCKGCU=.cer",
+        "keyAlias": "debugKey",
+        "keyPassword": "0000001AF817C1BC92E8B3AAC2285401FEA56F2D72156BEEEC923EFBEFFAB810CB02E4BD7BE6DD256582",
+        "profile": "C:\\Users\\nx572\\.ohos\\config\\default_melune-harmony_vvySpUzhpuGetNIzFP_cCXgZhmsRY7fmAph3iVCKGCU=.p7b",
+        "signAlg": "SHA256withECDSA",
+        "storeFile": "C:\\Users\\nx572\\.ohos\\config\\default_melune-harmony_vvySpUzhpuGetNIzFP_cCXgZhmsRY7fmAph3iVCKGCU=.p12",
+        "storePassword": "0000001A5DC85ADA6EC67044E4D7CC84A76F40AC6BC17440D287B1E9581513DF27523F1021FC44D78229"
+      }
+    }
+  ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "5.0.5(17)",
+        "targetSdkVersion": "5.0.5(17)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "profile"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}
