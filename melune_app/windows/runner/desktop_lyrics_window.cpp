@@ -35,6 +35,9 @@ constexpr int kBaseWidthLogical = 720;
 constexpr int kBaseHeightLogical = 92;
 constexpr int kBottomMarginLogical = 56;
 
+constexpr UINT_PTR kTopmostTimerId = 2;
+constexpr UINT kTopmostTimerIntervalMs = 250;
+
 int ScaleInt(int logical_value, double scale_factor) {
   return static_cast<int>(std::lround(logical_value * scale_factor));
 }
@@ -206,12 +209,15 @@ void DesktopLyricsWindow::Show() {
   ApplyLockExStyle();
   Render();
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  StartTopmostTimer();
+  AssertTopmost();
 }
 
 void DesktopLyricsWindow::Hide() {
   visible_ = false;
   is_hovered_ = false;
   tracking_mouse_ = false;
+  StopTopmostTimer();
   if (hwnd_ != nullptr) {
     ShowWindow(hwnd_, SW_HIDE);
   }
@@ -266,12 +272,15 @@ void DesktopLyricsWindow::UpdateContent(bool visible,
   if (!was_visible || !IsWindowVisible(hwnd_)) {
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
   }
+  StartTopmostTimer();
+  AssertTopmost();
 }
 
 void DesktopLyricsWindow::Destroy() {
   visible_ = false;
   is_hovered_ = false;
   tracking_mouse_ = false;
+  StopTopmostTimer();
   if (hwnd_ != nullptr) {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
@@ -297,6 +306,42 @@ void DesktopLyricsWindow::ApplyLockExStyle() {
   SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex_style);
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+void DesktopLyricsWindow::AssertTopmost() {
+  if (hwnd_ == nullptr || !visible_ || IsWindowVisible(hwnd_) == FALSE) {
+    return;
+  }
+
+  LONG_PTR ex_style = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+  if ((ex_style & WS_EX_TOPMOST) == 0) {
+    ex_style |= static_cast<LONG_PTR>(WS_EX_LAYERED | WS_EX_TOPMOST |
+                                     WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+    if (locked_) {
+      ex_style |= static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
+    }
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex_style);
+  }
+
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                   SWP_NOOWNERZORDER);
+}
+
+void DesktopLyricsWindow::StartTopmostTimer() {
+  if (hwnd_ == nullptr || topmost_timer_running_) {
+    return;
+  }
+  if (SetTimer(hwnd_, kTopmostTimerId, kTopmostTimerIntervalMs, nullptr) != 0) {
+    topmost_timer_running_ = true;
+  }
+}
+
+void DesktopLyricsWindow::StopTopmostTimer() {
+  if (hwnd_ != nullptr && topmost_timer_running_) {
+    KillTimer(hwnd_, kTopmostTimerId);
+  }
+  topmost_timer_running_ = false;
 }
 
 void DesktopLyricsWindow::Render() {
@@ -483,6 +528,13 @@ LRESULT DesktopLyricsWindow::HandleMessage(HWND hwnd,
     case WM_MOUSEACTIVATE:
       return MA_NOACTIVATE;
 
+    case WM_TIMER:
+      if (wparam == kTopmostTimerId) {
+        AssertTopmost();
+        return 0;
+      }
+      break;
+
     case WM_LBUTTONDOWN: {
       if (!locked_) {
         ReleaseCapture();
@@ -535,6 +587,7 @@ LRESULT DesktopLyricsWindow::HandleMessage(HWND hwnd,
     }
 
     case WM_DESTROY:
+      topmost_timer_running_ = false;
       hwnd_ = nullptr;
       visible_ = false;
       is_hovered_ = false;

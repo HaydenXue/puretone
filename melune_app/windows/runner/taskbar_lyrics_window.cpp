@@ -42,7 +42,7 @@ constexpr wchar_t kPersonalizeRegKey[] =
 constexpr wchar_t kSystemLightThemeRegValue[] = L"SystemUsesLightTheme";
 
 constexpr UINT_PTR kHealthTimerId = 1;
-constexpr UINT kHealthTimerIntervalMs = 450;
+constexpr UINT kHealthTimerIntervalMs = 200;
 
 using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
 
@@ -783,28 +783,29 @@ bool TaskbarLyricsWindow::RefreshTaskbarPlacement(bool force_reposition,
 }
 
 void TaskbarLyricsWindow::EnsureAboveTaskbar(HWND tray_hwnd) {
-  if (hwnd_ == nullptr || tray_hwnd == nullptr ||
-      IsWindowVisible(hwnd_) == FALSE) {
+  (void)tray_hwnd;
+  if (hwnd_ == nullptr || IsWindowVisible(hwnd_) == FALSE) {
     return;
   }
 
-  bool needs_raise =
-      (GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_TOPMOST) == 0;
-  if (!needs_raise) {
-    HWND cursor = GetWindow(hwnd_, GW_HWNDPREV);
-    for (int steps = 0; cursor != nullptr && steps < 64; ++steps) {
-      if (cursor == tray_hwnd) {
-        needs_raise = true;
-        break;
-      }
-      cursor = GetWindow(cursor, GW_HWNDPREV);
+  // Shell_TrayWnd is itself a topmost window and can be re-raised by Explorer
+  // after taskbar interaction. Do not try to infer relative z-order with a
+  // short GetWindow scan: repeatedly reasserting HWND_TOPMOST without moving,
+  // activating, or resizing is the reliable way to keep this layered lyric
+  // window in the topmost band.
+  LONG_PTR ex_style = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+  if ((ex_style & WS_EX_TOPMOST) == 0) {
+    ex_style |= static_cast<LONG_PTR>(WS_EX_LAYERED | WS_EX_TOOLWINDOW |
+                                     WS_EX_NOACTIVATE | WS_EX_TOPMOST);
+    if (config_.locked) {
+      ex_style |= static_cast<LONG_PTR>(WS_EX_TRANSPARENT);
     }
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex_style);
   }
 
-  if (needs_raise) {
-    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-  }
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                   SWP_NOOWNERZORDER);
 }
 
 void TaskbarLyricsWindow::OnHealthTimer() {
