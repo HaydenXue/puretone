@@ -44,6 +44,9 @@ class DesktopLyricsWindow {
   bool EnsureGdiplusStarted();
   bool EnsureCreated();
   void ApplyLockExStyle();
+  void AssertTopmost();
+  void StartTopmostTimer();
+  void StopTopmostTimer();
   void Render();
 
   static LRESULT CALLBACK WndProc(HWND hwnd,
@@ -59,6 +62,7 @@ class DesktopLyricsWindow {
   ULONG_PTR gdiplus_token_ = 0;
   bool gdiplus_initialized_ = false;
   bool class_registered_ = false;
+  bool topmost_timer_running_ = false;
 
   bool visible_ = false;
   bool locked_ = false;
